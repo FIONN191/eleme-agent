@@ -504,6 +504,9 @@ func TestDashboardShowsLostConnection(t *testing.T) {
 		window.go={main:{App:{
 			GetMCPCommand:async function(){return '';}, GetSavedAddress:async function(){return {title:'示例花园',alias:'家'};},
 			GetAlertDistance:async function(){return 0;}, GetMonitoringState:async function(){return {active:false,interval:5,note:'尚未开启'};},
+			GetWindowMode:async function(){return window.windowMode||'dashboard';},
+			SetWindowMode:async function(mode){window.windowMode=mode; return mode;},
+			MinimizeWindow:async function(){}, CloseWindow:async function(){},
 			SetAlertDistance:async function(metres){window.alertDistance=metres;},
 			StartMonitoring:async function(){return '已开启';}, StopMonitoring:async function(){return '已暂停';}
 		}}};`
@@ -560,6 +563,24 @@ func TestDashboardShowsLostConnection(t *testing.T) {
 	}
 	if got := text("savedAddressLabel"); !strings.Contains(got, "示例花园") {
 		t.Errorf("remembered address disappeared: %q", got)
+	}
+
+	// Switch into the floating Dynamic Island capsule, expand it, and return.
+	emit(&Tracker{PageKind: "order_detail", Order: ParseOrderProgress("第三方骑士正在送货\n距你\n450m\n预计 19:25 送达", ""), UpdatedAt: nowRFC3339(), SavedAddress: saved})
+	b.eval(t, "(document.getElementById('toIslandBtn').click(),1)")
+	time.Sleep(150 * time.Millisecond)
+	if got := b.eval(t, "document.body.dataset.windowMode+'|'+window.windowMode+'|'+document.getElementById('islandMetric').textContent"); got != "island|island|450m" {
+		t.Errorf("island capsule = %q, want island|island|450m", got)
+	}
+	b.eval(t, "(document.getElementById('islandExpandBtn').click(),1)")
+	time.Sleep(150 * time.Millisecond)
+	if got := b.eval(t, "document.body.dataset.windowMode+'|'+document.getElementById('islandCardTitle').textContent"); got != "island-expanded|第三方骑士正在送货" {
+		t.Errorf("island expanded = %q", got)
+	}
+	b.eval(t, "(document.getElementById('islandExpandFullBtn').click(),1)")
+	time.Sleep(150 * time.Millisecond)
+	if got := b.eval(t, "document.body.dataset.windowMode"); got != "dashboard" {
+		t.Errorf("back to dashboard = %q", got)
 	}
 }
 

@@ -1,9 +1,12 @@
 package main
 
 import (
+	"path/filepath"
 	"reflect"
 	"testing"
 	"time"
+
+	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
 func TestDashboardLauncherCooldownAndUpgrade(t *testing.T) {
@@ -67,12 +70,19 @@ func TestDashboardLauncherEnsureOnceAndShow(t *testing.T) {
 	if d.EnsureOnce(true) {
 		t.Fatal("second EnsureOnce must not relaunch a closed dashboard")
 	}
-	if err := d.Show(false); err != nil {
-		t.Fatalf("Show failed: %v", err)
+	if err := d.Show(false, "island"); err != nil {
+		t.Fatalf("Show(island) failed: %v", err)
+	}
+	if err := d.Show(true, "dashboard"); err != nil {
+		t.Fatalf("Show(dashboard) failed: %v", err)
+	}
+	if err := d.Show(false, "bogus"); errorCode(err) != "invalid_mode" {
+		t.Fatalf("Show(bogus) = %v, want invalid_mode", err)
 	}
 	want := [][]string{
 		{dashboardFlagFromMCP, dashboardFlagAutoTrack},
-		{dashboardFlagFromMCP, dashboardFlagFocus},
+		{dashboardFlagFromMCP, dashboardFlagFocus, dashboardFlagIsland},
+		{dashboardFlagFromMCP, dashboardFlagFocus, dashboardFlagAutoTrack, dashboardFlagDashboard},
 	}
 	if !reflect.DeepEqual(calls, want) {
 		t.Fatalf("calls = %v, want %v", calls, want)
@@ -90,7 +100,7 @@ func TestDashboardLauncherDisabled(t *testing.T) {
 	if d.Ensure(true) || d.EnsureOnce(true) {
 		t.Fatal("disabled launcher must not launch")
 	}
-	if err := d.Show(false); errorCode(err) != "dashboard_disabled" {
+	if err := d.Show(false, "island"); errorCode(err) != "dashboard_disabled" {
 		t.Fatalf("Show when disabled: err=%v, want dashboard_disabled", err)
 	}
 	if called {
@@ -99,12 +109,51 @@ func TestDashboardLauncherDisabled(t *testing.T) {
 }
 
 func TestParseDashboardFlags(t *testing.T) {
-	fromMCP, autoTrack, focus := parseDashboardFlags([]string{"eleme-agent.exe", "--from-mcp", "--auto-track", "--focus"})
-	if !fromMCP || !autoTrack || !focus {
-		t.Fatalf("got fromMCP=%v autoTrack=%v focus=%v", fromMCP, autoTrack, focus)
+	fromMCP, autoTrack, focus, mode := parseDashboardFlags([]string{"eleme-agent.exe", "--from-mcp", "--auto-track", "--focus", "--island"})
+	if !fromMCP || !autoTrack || !focus || mode != windowModeIsland {
+		t.Fatalf("got fromMCP=%v autoTrack=%v focus=%v mode=%q", fromMCP, autoTrack, focus, mode)
 	}
-	fromMCP, autoTrack, focus = parseDashboardFlags([]string{"eleme-agent.exe"})
-	if fromMCP || autoTrack || focus {
-		t.Fatalf("expected all false, got %v %v %v", fromMCP, autoTrack, focus)
+	fromMCP, autoTrack, focus, mode = parseDashboardFlags([]string{"eleme-agent.exe", "--dashboard"})
+	if fromMCP || autoTrack || focus || mode != windowModeDashboard {
+		t.Fatalf("expected dashboard override, got %v %v %v %q", fromMCP, autoTrack, focus, mode)
+	}
+}
+
+func TestWindowModePersistenceAndIslandPosition(t *testing.T) {
+	store := NewPreferencesStore(filepath.Join(t.TempDir(), "preferences.json"))
+	if err := store.SaveWindowMode("island-expanded"); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := store.Load()
+	if err != nil || loaded.WindowMode != "island" {
+		t.Fatalf("loaded window_mode = %q, err=%v, want island", loaded.WindowMode, err)
+	}
+	if err := store.SaveWindowMode("dashboard"); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err = store.Load()
+	if err != nil || loaded.WindowMode != "dashboard" {
+		t.Fatalf("loaded window_mode = %q, err=%v, want dashboard", loaded.WindowMode, err)
+	}
+
+	// 1920x1080 @ 100% DPI
+	var s1 runtime.Screen
+	s1.Width, s1.Height = 1920, 1080
+	s1.Size.Width, s1.Size.Height = 1920, 1080
+	s1.PhysicalSize.Width, s1.PhysicalSize.Height = 1920, 1080
+	x1, y1 := islandTopCenterPos(s1)
+	if x1 != (1920-islandWidth)/2 || y1 != 12 {
+		t.Errorf("100%% DPI pos = (%d,%d), want (%d,12)", x1, y1, (1920-islandWidth)/2)
+	}
+
+	// 2880x1800 @ 150% DPI (logical 1920x1200)
+	var s2 runtime.Screen
+	s2.Width, s2.Height = 2880, 1800
+	s2.Size.Width, s2.Size.Height = 1920, 1200
+	s2.PhysicalSize.Width, s2.PhysicalSize.Height = 2880, 1800
+	x2, y2 := islandTopCenterPos(s2)
+	wantX2 := (2880 - int(float64(islandWidth)*1.5)) / 2
+	if x2 != wantX2 || y2 != 18 {
+		t.Errorf("150%% DPI pos = (%d,%d), want (%d,18)", x2, y2, wantX2)
 	}
 }

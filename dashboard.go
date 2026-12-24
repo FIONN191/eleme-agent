@@ -15,8 +15,14 @@ const (
 	dashboardFlagFromMCP   = "--from-mcp"
 	dashboardFlagAutoTrack = "--auto-track"
 	dashboardFlagFocus     = "--focus"
+	dashboardFlagIsland    = "--island"
+	dashboardFlagDashboard = "--dashboard"
 	dashboardUniqueID      = "com.eleme-agent.dashboard.v1"
 	dashboardDisabledEnv   = "ELEME_AGENT_NO_DASHBOARD"
+
+	windowModeDashboard      = "dashboard"
+	windowModeIsland         = "island"
+	windowModeIslandExpanded = "island-expanded"
 )
 
 func envTruthy(value string) bool {
@@ -28,10 +34,16 @@ func envTruthy(value string) bool {
 	}
 }
 
-func parseDashboardFlags(args []string) (fromMCP, autoTrack, focus bool) {
-	return slices.Contains(args, dashboardFlagFromMCP),
-		slices.Contains(args, dashboardFlagAutoTrack),
-		slices.Contains(args, dashboardFlagFocus)
+func parseDashboardFlags(args []string) (fromMCP, autoTrack, focus bool, modeOverride string) {
+	fromMCP = slices.Contains(args, dashboardFlagFromMCP)
+	autoTrack = slices.Contains(args, dashboardFlagAutoTrack)
+	focus = slices.Contains(args, dashboardFlagFocus)
+	if slices.Contains(args, dashboardFlagIsland) {
+		modeOverride = windowModeIsland
+	} else if slices.Contains(args, dashboardFlagDashboard) {
+		modeOverride = windowModeDashboard
+	}
+	return fromMCP, autoTrack, focus, modeOverride
 }
 
 // dashboardLauncher spawns the desktop dashboard on demand when an MCP agent
@@ -133,10 +145,14 @@ func (d *dashboardLauncher) EnsureOnce(autoTrack bool) bool {
 }
 
 // Show explicitly opens the desktop dashboard or brings the existing window to
-// the foreground.
-func (d *dashboardLauncher) Show(autoTrack bool) error {
+// the foreground, optionally switching between "island" and "dashboard" mode.
+func (d *dashboardLauncher) Show(autoTrack bool, mode string) error {
 	if d == nil {
 		return errors.New("桌面看板启动器未初始化")
+	}
+	mode = strings.ToLower(strings.TrimSpace(mode))
+	if mode != "" && mode != windowModeDashboard && mode != windowModeIsland {
+		return &ActionError{Code: "invalid_mode", Message: "mode 仅支持 island（悬浮灵动岛）或 dashboard（完整看板）。"}
 	}
 	d.mu.Lock()
 	if d.disabled {
@@ -152,6 +168,11 @@ func (d *dashboardLauncher) Show(autoTrack bool) error {
 	args := []string{dashboardFlagFromMCP, dashboardFlagFocus}
 	if autoTrack {
 		args = append(args, dashboardFlagAutoTrack)
+	}
+	if mode == windowModeIsland {
+		args = append(args, dashboardFlagIsland)
+	} else if mode == windowModeDashboard {
+		args = append(args, dashboardFlagDashboard)
 	}
 	return start(args)
 }

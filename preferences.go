@@ -27,10 +27,11 @@ type SavedAddress struct {
 }
 
 type AddressPreferences struct {
-	Version   int           `json:"version"`
-	Default   *SavedAddress `json:"default_address,omitempty"`
-	AlertM    int           `json:"alert_within_m,omitempty"` // notify when the rider is this close; 0 is off
-	UpdatedAt string        `json:"updated_at,omitempty"`
+	Version    int           `json:"version"`
+	Default    *SavedAddress `json:"default_address,omitempty"`
+	AlertM     int           `json:"alert_within_m,omitempty"` // notify when the rider is this close; 0 is off
+	WindowMode string        `json:"window_mode,omitempty"`    // "dashboard" or "island"
+	UpdatedAt  string        `json:"updated_at,omitempty"`
 }
 
 type PreferencesStore struct {
@@ -119,6 +120,25 @@ func (s *PreferencesStore) SaveAlertDistance(metres int) error {
 	prefs.AlertM = metres
 	prefs.UpdatedAt = nowRFC3339()
 	return s.write(prefs)
+}
+
+func (s *PreferencesStore) SaveWindowMode(mode string) error {
+	prefs, err := s.Load()
+	if err != nil {
+		return err
+	}
+	prefs.WindowMode = normalizeSavedWindowMode(mode)
+	prefs.UpdatedAt = nowRFC3339()
+	return s.write(prefs)
+}
+
+func normalizeSavedWindowMode(mode string) string {
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case "island", "island-expanded":
+		return "island"
+	default:
+		return "dashboard"
+	}
 }
 
 func (s *PreferencesStore) ClearDefault() error {

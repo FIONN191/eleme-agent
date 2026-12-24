@@ -5,11 +5,22 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/runtime"
+)
+
+const (
+	dashboardWidth       = 1240
+	dashboardHeight      = 850
+	dashboardMinWidth    = 1040
+	dashboardMinHeight   = 700
+	islandWidth          = 420
+	islandCompactHeight  = 88
+	islandExpandedHeight = 240
 )
 
 // MonitoringState describes whether the dashboard is actively polling so the
@@ -30,6 +41,10 @@ type App struct {
 	startFromMCP   bool
 	startAutoTrack bool
 
+	windowMu         sync.Mutex
+	windowMode       string
+	islandPositioned bool
+
 	monitorMu     sync.Mutex
 	monitorCancel context.CancelFunc
 	monitorEvery  int
@@ -47,12 +62,16 @@ type App struct {
 func NewApp() *App {
 	a := &App{
 		browser:      NewBrowserManager(),
+		windowMode:   windowModeDashboard,
 		monitorEvery: 5,
 		monitorNote:  "尚未开启",
 	}
 	a.notify = a.systemNotification
 	if prefs, err := a.browser.prefs.Load(); err == nil {
 		a.alertM = prefs.AlertM
+		if prefs.WindowMode != "" {
+			a.windowMode = normalizeSavedWindowMode(prefs.WindowMode)
+		}
 	}
 	return a
 }
@@ -63,6 +82,11 @@ func (a *App) startup(ctx context.Context) {
 
 func (a *App) domReady(ctx context.Context) {
 	a.ctx = ctx
+	mode := a.GetWindowMode()
+	if mode == windowModeIsland {
+		a.applyWindowMode(windowModeIsland, false)
+	}
+	runtime.EventsEmit(a.ctx, "eleme-window-mode", mode)
 	if a.startAutoTrack {
 		a.ensureMonitoring()
 		return
@@ -73,7 +97,10 @@ func (a *App) domReady(ctx context.Context) {
 }
 
 func (a *App) onSecondInstanceLaunch(data options.SecondInstanceData) {
-	fromMCP, autoTrack, focus := parseDashboardFlags(data.Args)
+	fromMCP, autoTrack, focus, modeOverride := parseDashboardFlags(data.Args)
+	if modeOverride != "" {
+		a.SetWindowMode(modeOverride)
+	}
 	if !fromMCP || focus {
 		a.bringToFront()
 	}
@@ -86,6 +113,12 @@ func (a *App) onSecondInstanceLaunch(data options.SecondInstanceData) {
 	}
 }
 
+func (a *App) isIslandMode() bool {
+	a.windowMu.Lock()
+	defer a.windowMu.Unlock()
+	return a.windowMode == windowModeIsland || a.windowMode == windowModeIslandExpanded
+}
+
 func (a *App) bringToFront() {
 	if a.ctx == nil {
 		return
@@ -94,7 +127,136 @@ func (a *App) bringToFront() {
 	runtime.WindowShow(a.ctx)
 	runtime.Show(a.ctx)
 	runtime.WindowSetAlwaysOnTop(a.ctx, true)
-	runtime.WindowSetAlwaysOnTop(a.ctx, false)
+	if !a.isIslandMode() {
+		runtime.WindowSetAlwaysOnTop(a.ctx, false)
+	}
+}
+
+// GetWindowMode returns the current UI form factor: "dashboard", "island", or
+// "island-expanded".
+func (a *App) GetWindowMode() string {
+	a.windowMu.Lock()
+	defer a.windowMu.Unlock()
+	if a.windowMode == "" {
+		return windowModeDashboard
+	}
+	return a.windowMode
+}
+
+// SetWindowMode switches between the full desktop dashboard and the always-on-top
+// floating Dynamic Island capsule (compact or expanded).
+func (a *App) SetWindowMode(mode string) string {
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case windowModeIsland:
+		mode = windowModeIsland
+	case windowModeIslandExpanded:
+		mode = windowModeIslandExpanded
+	default:
+		mode = windowModeDashboard
+	}
+	a.applyWindowMode(mode, true)
+	return mode
+}
+
+func (a *App) applyWindowMode(mode string, persist bool) {
+	a.windowMu.Lock()
+	prev := a.windowMode
+	a.windowMode = mode
+	alreadyPositioned := a.islandPositioned
+	a.windowMu.Unlock()
+
+	if persist && a.browser != nil && a.browser.prefs != nil {
+		_ = a.browser.prefs.SaveWindowMode(mode)
+	}
+	if a.ctx == nil {
+		return
+	}
+
+	switch mode {
+	case windowModeIsland, windowModeIslandExpanded:
+		height := islandCompactHeight
+		if mode == windowModeIslandExpanded {
+			height = islandExpandedHeight
+		}
+		if runtime.WindowIsMaximised(a.ctx) {
+			runtime.WindowUnmaximise(a.ctx)
+		}
+		runtime.WindowSetMinSize(a.ctx, 0, 0)
+		runtime.WindowSetMaxSize(a.ctx, 0, 0)
+		runtime.WindowSetSize(a.ctx, islandWidth, height)
+		wasIsland := prev == windowModeIsland || prev == windowModeIslandExpanded
+		if !wasIsland || !alreadyPositioned {
+			a.positionIslandTopCenter()
+			a.windowMu.Lock()
+			a.islandPositioned = true
+			a.windowMu.Unlock()
+		}
+		runtime.WindowSetAlwaysOnTop(a.ctx, true)
+	default:
+		runtime.WindowSetAlwaysOnTop(a.ctx, false)
+		runtime.WindowSetMinSize(a.ctx, dashboardMinWidth, dashboardMinHeight)
+		runtime.WindowSetMaxSize(a.ctx, 0, 0)
+		runtime.WindowSetSize(a.ctx, dashboardWidth, dashboardHeight)
+		runtime.WindowCenter(a.ctx)
+	}
+	runtime.EventsEmit(a.ctx, "eleme-window-mode", mode)
+}
+
+func (a *App) positionIslandTopCenter() {
+	if a.ctx == nil {
+		return
+	}
+	screens, err := runtime.ScreenGetAll(a.ctx)
+	if err != nil || len(screens) == 0 {
+		runtime.WindowSetPosition(a.ctx, 420, 14)
+		return
+	}
+	chosen := screens[0]
+	for _, s := range screens {
+		if s.IsCurrent {
+			chosen = s
+			break
+		}
+		if s.IsPrimary {
+			chosen = s
+		}
+	}
+	x, y := islandTopCenterPos(chosen)
+	runtime.WindowSetPosition(a.ctx, x, y)
+}
+
+// islandTopCenterPos computes physical monitor-relative coordinates for the
+// Dynamic Island at the top-center of a screen across arbitrary DPI scales.
+func islandTopCenterPos(screen runtime.Screen) (int, int) {
+	physW := screen.PhysicalSize.Width
+	if physW <= 0 {
+		physW = screen.Width
+	}
+	scale := 1.0
+	if screen.Size.Width > 0 && physW > 0 {
+		scale = float64(physW) / float64(screen.Size.Width)
+	}
+	physIslandW := int(float64(islandWidth) * scale)
+	x := (physW - physIslandW) / 2
+	if x < 0 {
+		x = 0
+	}
+	y := int(12 * scale)
+	return x, y
+}
+
+// MinimizeWindow minimizes the frameless desktop window.
+func (a *App) MinimizeWindow() {
+	if a.ctx != nil {
+		runtime.WindowMinimise(a.ctx)
+	}
+}
+
+// CloseWindow exits the desktop dashboard cleanly.
+func (a *App) CloseWindow() {
+	if a.ctx != nil {
+		runtime.Quit(a.ctx)
+	}
 }
 
 func (a *App) ensureMonitoring() {

@@ -1,12 +1,16 @@
 import {
+  CloseWindow,
   GetAlertDistance,
   GetMCPCommand,
   GetMonitoringState,
   GetSavedAddress,
   GetTracker,
+  GetWindowMode,
+  MinimizeWindow,
   OpenEleme,
   OpenOrders,
   SetAlertDistance,
+  SetWindowMode,
   StartMonitoring,
   StopMonitoring,
 } from '../wailsjs/go/main/App';
@@ -16,6 +20,13 @@ import './app.css';
 const native = Boolean(window.go?.main?.App);
 const ALERTS = [[0, '仅送达'], [1000, '1 公里内'], [500, '500 米内']];
 const STAGES = ['已下单', '商家接单', '骑手接单', '已取餐', '配送中', '已送达'];
+const SHORT_STAGES = ['下单', '商家', '骑手', '取餐', '配送', '送达'];
+
+const urlParams = new URLSearchParams(window.location.search);
+const previewMode = urlParams.get('mode');
+const initialWindowMode = !native && (previewMode === 'island' || previewMode === 'island-expanded')
+  ? previewMode
+  : 'dashboard';
 
 const ICONS = {
   clock: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5v5l3 1.8"/></svg>',
@@ -33,6 +44,13 @@ const ICONS = {
   eye: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6z"/><circle cx="12" cy="12" r="2.6"/></svg>',
   hand: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 11V6.5a1.5 1.5 0 0 1 3 0V10M11 10V5a1.5 1.5 0 0 1 3 0v5M14 10V6.5a1.5 1.5 0 0 1 3 0V14c0 3.8-2.8 6.5-6.2 6.5-2.4 0-4-1.1-5.5-3.5L4 13.2a1.6 1.6 0 0 1 2.7-1.7L8 13"/></svg>',
   spark: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.8 5.7L19.5 10l-5.7 1.8L12 17.5l-1.8-5.7L4.5 10l5.7-1.3z"/><path d="M18.5 16l.7 2 2 .7-2 .7-.7 2-.7-2-2-.7 2-.7z"/></svg>',
+  island: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="7.5" width="18" height="9" rx="4.5"/><circle cx="8" cy="12" r="1.7" fill="currentColor" stroke="none"/><path d="M12.5 12h4.5"/></svg>',
+  chevronDown: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 9.5L12 15l5.5-5.5"/></svg>',
+  chevronUp: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 14.5L12 9l5.5 5.5"/></svg>',
+  expand: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 4.5H19.5V9.5M19.5 4.5L13.5 10.5M9.5 19.5H4.5V14.5M4.5 19.5L10.5 13.5"/></svg>',
+  minimize: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12h12"/></svg>',
+  close: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17"/></svg>',
+  bell: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 15.5H6l1.4-2.2V10a4.6 4.6 0 1 1 9.2 0v3.3z"/><path d="M10.2 18.2a2 2 0 0 0 3.6 0"/></svg>',
 };
 
 const STAGE_ICONS = [
@@ -97,16 +115,25 @@ const demoApi = {
   async GetMonitoringState() {
     return {active: state.monitoring, interval: state.interval, note: state.monitorNote};
   },
+  async GetWindowMode() {
+    return state.windowMode;
+  },
+  async SetWindowMode(mode) {
+    return mode;
+  },
+  async MinimizeWindow() {},
+  async CloseWindow() {},
   async SetAlertDistance() {},
 };
 
 const api = native
-  ? {GetAlertDistance, GetMCPCommand, GetMonitoringState, GetSavedAddress, GetTracker, OpenEleme, OpenOrders, SetAlertDistance, StartMonitoring, StopMonitoring}
+  ? {CloseWindow, GetAlertDistance, GetMCPCommand, GetMonitoringState, GetSavedAddress, GetTracker, GetWindowMode, MinimizeWindow, OpenEleme, OpenOrders, SetAlertDistance, SetWindowMode, StartMonitoring, StopMonitoring}
   : demoApi;
 
 const state = {
   tracker: null,
   demoTracker: null,
+  windowMode: initialWindowMode,
   monitoring: native ? false : true,
   everMonitored: native ? false : true,
   interval: 5,
@@ -133,23 +160,31 @@ state.demoTracker = {
 if (!native) state.tracker = state.demoTracker;
 
 const app = document.querySelector('#app');
+document.body.classList.toggle('is-native', native);
+document.body.classList.toggle('is-transparent-preview', !native && urlParams.get('transparent') === '1');
 app.innerHTML = `
-  <div class="ambient ambient-orange"></div>
-  <div class="ambient ambient-blue"></div>
-  <main class="shell">
-    <header class="topbar">
-      <div class="brand">
-        <div class="brand-mark">${ICONS.bowl}</div>
-        <div class="brand-copy">
-          <div class="brand-line"><h1>饿了么 Agent</h1><span class="version-tag">LOCAL · v0.3.4</span></div>
-          <p>帮你找店、选餐、加购，也替你盯着那顿饭什么时候到。</p>
+  <div class="dashboard-frame" id="dashboardFrame">
+    <div class="ambient ambient-orange"></div>
+    <div class="ambient ambient-blue"></div>
+    <main class="shell">
+      <header class="topbar">
+        <div class="brand">
+          <div class="brand-mark">${ICONS.bowl}</div>
+          <div class="brand-copy">
+            <div class="brand-line"><h1>饿了么 Agent</h1><span class="version-tag">LOCAL · v0.4.0</span></div>
+            <p>帮你找店、选餐、加购，也替你盯着那顿饭什么时候到。</p>
+          </div>
         </div>
-      </div>
-      <div class="header-pills">
-        <span class="pill pill-safe">${ICONS.shield}<span>本机运行</span></span>
-        <span class="pill pill-agent"><i class="status-dot"></i><span>MCP 已就绪</span></span>
-      </div>
-    </header>
+        <div class="header-pills">
+          <span class="pill pill-safe">${ICONS.shield}<span>本机运行</span></span>
+          <span class="pill pill-agent"><i class="status-dot"></i><span>MCP 已就绪</span></span>
+          <button class="pill pill-island" id="toIslandBtn" type="button" title="切换为常驻置顶的桌面悬浮灵动岛">${ICONS.island}<span>灵动岛</span></button>
+          <div class="win-controls" aria-label="窗口控制">
+            <button class="win-btn" id="winMinBtn" type="button" aria-label="最小化" title="最小化">${ICONS.minimize}</button>
+            <button class="win-btn win-btn-close" id="winCloseBtn" type="button" aria-label="关闭" title="关闭">${ICONS.close}</button>
+          </div>
+        </div>
+      </header>
 
     <div class="dashboard">
       <section class="tracking-card" id="trackingCard">
@@ -265,7 +300,58 @@ app.innerHTML = `
       <div class="trust-separator"></div>
       <div class="trust-item"><span class="trust-icon">${ICONS.hand}</span><span><strong>关键一步留给你</strong>登录、提交订单、付款由你亲自完成</span></div>
     </footer>
-  </main>
+    </main>
+  </div>
+
+  <div class="island-stage" id="islandStage">
+    <div class="island-pill" id="islandPill">
+      <div class="island-pod" id="islandPod">${ICONS.bowl}</div>
+      <div class="island-pill-copy" id="islandDragCopy" title="拖动移动位置 · 双击切回完整看板">
+        <div class="island-pill-top">
+          <strong id="islandTitle">等待你的下一餐</strong>
+        </div>
+        <div class="island-pill-bottom">
+          <div class="island-micro-bars" id="islandMicroBars"></div>
+          <span class="island-meta" id="islandMeta">点击打开饿了么</span>
+        </div>
+      </div>
+      <div class="island-pill-right">
+        <span class="island-metric" id="islandMetric">待命中</span>
+        <button class="island-icon-btn" id="islandExpandBtn" type="button" aria-label="展开灵动岛" title="展开快捷卡片">${ICONS.chevronDown}</button>
+        <button class="island-icon-btn" id="islandFullBtn" type="button" aria-label="回到完整看板" title="回到完整看板">${ICONS.expand}</button>
+      </div>
+    </div>
+
+    <div class="island-card" id="islandCard">
+      <div class="island-card-head">
+        <div class="island-pod" id="islandCardPod">${ICONS.bowl}</div>
+        <div class="island-card-heading" title="拖动移动位置">
+          <div class="island-card-meta">
+            <span class="island-card-badge" id="islandCardBadge">进行中</span>
+            <span class="island-card-ref" id="islandCardRef"></span>
+            <span class="island-card-stamp" id="islandCardStamp"></span>
+          </div>
+          <strong id="islandCardTitle">等待你的下一餐</strong>
+        </div>
+        <div class="island-card-actions">
+          <button class="island-icon-btn" id="islandCollapseBtn" type="button" aria-label="收起为胶囊" title="收起为胶囊">${ICONS.chevronUp}</button>
+          <button class="island-icon-btn" id="islandCardFullBtn" type="button" aria-label="完整看板" title="完整看板">${ICONS.expand}</button>
+          <button class="island-icon-btn island-icon-close" id="islandCloseBtn" type="button" aria-label="关闭" title="关闭">${ICONS.close}</button>
+        </div>
+      </div>
+
+      <div class="island-stepper" id="islandStepper"></div>
+
+      <div class="island-stats" id="islandStats"></div>
+
+      <div class="island-footer">
+        <button class="island-chip-btn" id="islandTrackBtn" type="button"><i class="island-chip-dot"></i><span id="islandTrackLabel">开启追踪</span></button>
+        <button class="island-chip-btn" id="islandAlertBtn" type="button">${ICONS.bell}<span id="islandAlertLabel">仅送达</span></button>
+        <button class="island-chip-btn" id="islandOrdersBtn" type="button">${ICONS.receipt}<span>订单</span></button>
+        <button class="island-chip-btn island-chip-accent" id="islandExpandFullBtn" type="button">${ICONS.expand}<span>完整看板</span></button>
+      </div>
+    </div>
+  </div>
 `;
 
 const $ = (id) => document.getElementById(id);
@@ -525,10 +611,150 @@ function renderSavedAddress() {
   }
 }
 
+function renderIsland() {
+  const tracker = state.tracker;
+  const mode = currentMode(tracker);
+  const order = tracker?.order || null;
+  const activeStage = mode === 'order' ? order.stage : -1;
+  const delivered = mode === 'order' && order.stage >= 5;
+  const ended = mode === 'order' && order.stage < 0;
+  const alertLimit = state.alertDistance > 0 ? state.alertDistance : 500;
+  const isNear = mode === 'order' && order.stage >= 3 && order.stage < 5 && order.distance_m > 0 && order.distance_m <= alertLimit;
+
+  let tone = 'idle';
+  if (mode === 'error') tone = 'error';
+  else if (mode === 'login') tone = 'amber';
+  else if (delivered) tone = 'green';
+  else if (ended) tone = 'muted';
+  else if (isNear) tone = 'near';
+  else if (mode === 'order') tone = 'orange';
+
+  const emblem = mode === 'order'
+    ? (STAGE_ICONS[Math.max(0, Math.min(STAGES.length - 1, order.stage))] || ICONS.bowl)
+    : mode === 'login' ? ICONS.shield
+      : mode === 'error' ? ICONS.eye : ICONS.bowl;
+
+  let title = '等待你的下一餐';
+  let meta = state.monitoring ? '正在盯着官方页面' : '点击打开饿了么';
+  let heroMetric = state.monitoring ? '追踪中' : '待命中';
+  let badge = '待命中';
+
+  if (mode === 'order') {
+    title = order.raw_status || order.status_label || '配送进行中';
+    badge = order.status_label || '进行中';
+    const eta = metricETA(order, mode);
+    const metaParts = [];
+    if (order.rider) metaParts.push(order.rider);
+    if (order.eta) metaParts.push(order.eta);
+    else if (eta.value && eta.value !== '更新中') metaParts.push(eta.value);
+    meta = metaParts.join(' · ') || order.stage_label || '实时同步中';
+    if (order.distance) {
+      heroMetric = String(order.distance).replace(/^距(?:离)?[你您]?\s*/, '').trim();
+    } else if (delivered) {
+      heroMetric = '已送达';
+    } else if (ended) {
+      heroMetric = order.status_label || '已结束';
+    } else if (eta.value && eta.value !== '更新中') {
+      heroMetric = eta.value;
+    } else {
+      heroMetric = order.stage_label || '进行中';
+    }
+  } else if (mode === 'login') {
+    title = '请在浏览器手动登录';
+    meta = '独立窗口等待登录';
+    heroMetric = '需登录';
+    badge = '需要登录';
+  } else if (mode === 'error') {
+    title = '浏览器连接中断';
+    meta = '点击展开重连饿了么';
+    heroMetric = '未连接';
+    badge = '已断开';
+  } else if (tracker) {
+    title = tracker.page_kind === 'home' ? '饿了么已打开' : `${tracker.page_label || '官方页面'}已连接`;
+    meta = '点开订单后自动同步进度';
+    heroMetric = '已连接';
+    badge = '已连接';
+  }
+
+  $('islandStage').dataset.tone = tone;
+  $('islandPod').innerHTML = emblem + (state.monitoring && mode !== 'error' && !delivered && !ended ? '<i class="island-live-dot"></i>' : '');
+  $('islandCardPod').innerHTML = $('islandPod').innerHTML;
+  $('islandTitle').textContent = title;
+  $('islandMeta').textContent = meta;
+  $('islandMetric').textContent = heroMetric;
+  $('islandMetric').dataset.tone = isNear ? 'near' : tone;
+
+  $('islandMicroBars').innerHTML = SHORT_STAGES.map((_, idx) => {
+    let cls = '';
+    if (activeStage >= 0) {
+      if (idx < activeStage) cls = 'done';
+      else if (idx === activeStage) cls = delivered ? 'done delivered' : 'active';
+    }
+    return `<span class="${cls}"></span>`;
+  }).join('');
+
+  $('islandCardTitle').textContent = title;
+  $('islandCardBadge').textContent = badge;
+  $('islandCardBadge').dataset.tone = tone;
+  $('islandCardRef').textContent = mode === 'order' && order.order_ref ? order.order_ref : '';
+  const contentTime = order && tracker.page_loaded_at ? tracker.page_loaded_at : tracker?.updated_at;
+  $('islandCardStamp').textContent = tracker?.stale ? '刷新失败' : contentTime ? formatClock(contentTime) : '';
+
+  let stepHtml = '';
+  SHORT_STAGES.forEach((label, idx) => {
+    let cls = 'future';
+    if (activeStage >= 0) {
+      if (idx < activeStage) cls = 'done';
+      else if (idx === activeStage) cls = delivered ? 'active delivered' : 'active';
+    }
+    stepHtml += `<div class="istep ${cls}"><span class="istep-dot"></span><span class="istep-label">${label}</span></div>`;
+    if (idx < SHORT_STAGES.length - 1) stepHtml += `<div class="istep-line ${activeStage > idx ? 'filled' : ''}"></div>`;
+  });
+  $('islandStepper').innerHTML = stepHtml;
+
+  const mEta = metricETA(order, mode);
+  const mRider = metricRider(order, mode);
+  const mThird = metricThird(order, mode);
+  $('islandStats').innerHTML = [mEta, mRider, mThird].map((item) => `
+    <div class="istat">
+      <span class="istat-label">${esc(item.label)}</span>
+      <strong class="istat-val">${esc(item.value)}</strong>
+    </div>`).join('');
+
+  const interrupted = state.monitoring && mode === 'error';
+  $('islandTrackBtn').classList.toggle('is-active', state.monitoring && !interrupted);
+  $('islandTrackLabel').textContent = interrupted ? '连接中断' : state.monitoring ? `追踪中 ${state.interval}s` : '开启追踪';
+  const alertMatch = ALERTS.find(([m]) => m === state.alertDistance) || ALERTS[0];
+  $('islandAlertLabel').textContent = alertMatch[0] === 0 ? '仅送达' : alertMatch[0] === 1000 ? '1km提醒' : '500m提醒';
+  $('islandAlertBtn').classList.toggle('is-active', state.alertDistance > 0);
+}
+
+function applyWindowMode(mode) {
+  const normalized = mode === 'island' || mode === 'island-expanded' ? mode : 'dashboard';
+  state.windowMode = normalized;
+  document.body.dataset.windowMode = normalized;
+  renderIsland();
+}
+
+async function switchWindowMode(mode) {
+  applyWindowMode(mode);
+  try {
+    if (typeof window.go?.main?.App?.SetWindowMode === 'function' || !native) {
+      const actual = await api.SetWindowMode(mode);
+      if (actual) applyWindowMode(actual);
+    }
+  } catch (error) {
+    state.monitorNote = '切换窗口形态失败：' + (error?.message || String(error));
+    renderAll();
+  }
+}
+
 function renderAll() {
+  document.body.dataset.windowMode = state.windowMode;
   renderTracker();
   renderAgent();
   renderSavedAddress();
+  renderIsland();
 }
 
 async function withBusy(key, button, action) {
@@ -624,6 +850,31 @@ $('openHomeBtn').addEventListener('click', openHome);
 $('openOrdersBtn').addEventListener('click', openOrders);
 $('monitorBtn').addEventListener('click', toggleMonitor);
 $('copyBtn').addEventListener('click', copyCommand);
+$('toIslandBtn').addEventListener('click', () => switchWindowMode('island'));
+$('winMinBtn').addEventListener('click', () => api.MinimizeWindow?.());
+$('winCloseBtn').addEventListener('click', () => api.CloseWindow?.());
+$('islandExpandBtn').addEventListener('click', () => switchWindowMode('island-expanded'));
+$('islandCollapseBtn').addEventListener('click', () => switchWindowMode('island'));
+$('islandFullBtn').addEventListener('click', () => switchWindowMode('dashboard'));
+$('islandCardFullBtn').addEventListener('click', () => switchWindowMode('dashboard'));
+$('islandExpandFullBtn').addEventListener('click', () => switchWindowMode('dashboard'));
+$('islandCloseBtn').addEventListener('click', () => api.CloseWindow?.());
+$('islandDragCopy').addEventListener('dblclick', () => switchWindowMode('dashboard'));
+$('islandTrackBtn').addEventListener('click', toggleMonitor);
+$('islandOrdersBtn').addEventListener('click', openOrders);
+$('islandAlertBtn').addEventListener('click', async () => {
+  if (state.busy) return;
+  const order = ALERTS.map(([m]) => m);
+  const idx = order.indexOf(state.alertDistance);
+  const next = order[(idx + 1) % order.length];
+  try {
+    await api.SetAlertDistance(next);
+    state.alertDistance = next;
+  } catch (error) {
+    state.monitorNote = '设置通知失败：' + (error?.message || String(error));
+  }
+  renderAll();
+});
 $('intervalOptions').addEventListener('click', async (event) => {
   const chip = event.target.closest('[data-interval]');
   if (!chip || state.busy) return;
@@ -673,6 +924,9 @@ if (native) {
   EventsOn('eleme-monitoring', (info) => {
     applyMonitoringState(info);
   });
+  EventsOn('eleme-window-mode', (mode) => {
+    applyWindowMode(mode);
+  });
   api.GetMCPCommand().then((command) => {
     state.mcpCommand = command || '';
     renderAgent();
@@ -684,6 +938,11 @@ if (native) {
   if (typeof window.go?.main?.App?.GetMonitoringState === 'function') {
     api.GetMonitoringState().then((info) => {
       applyMonitoringState(info);
+    }).catch(() => {});
+  }
+  if (typeof window.go?.main?.App?.GetWindowMode === 'function') {
+    api.GetWindowMode().then((mode) => {
+      applyWindowMode(mode);
     }).catch(() => {});
   }
   api.GetSavedAddress().then((address) => {

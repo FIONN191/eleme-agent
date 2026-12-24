@@ -52,7 +52,8 @@ type selectAddressArgs struct {
 }
 
 type dashboardArgs struct {
-	AutoTrack bool `json:"auto_track,omitempty" jsonschema:"set true to also start live order tracking in the desktop dashboard"`
+	AutoTrack bool   `json:"auto_track,omitempty" jsonschema:"set true to also start live order tracking in the desktop dashboard"`
+	Mode      string `json:"mode,omitempty" jsonschema:"optional window form factor: 'island' for the always-on-top floating Dynamic Island capsule, or 'dashboard' for the full desktop panel"`
 }
 
 func runMCP(noDashboard bool) error {
@@ -96,12 +97,12 @@ func runMCP(noDashboard bool) error {
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "eleme_open_dashboard",
-		Description: "Open the local desktop delivery dashboard window or bring the existing single-instance dashboard to the foreground. Optionally enable live tracking with auto_track=true.",
+		Description: "Open the local desktop delivery dashboard (or its always-on-top floating Dynamic Island capsule) and bring the existing single-instance window to the foreground. Pass mode='island' for the Dynamic Island capsule or mode='dashboard' for the full panel, and auto_track=true to start live tracking.",
 	}, func(_ context.Context, _ *mcp.CallToolRequest, args dashboardArgs) (*mcp.CallToolResult, any, error) {
-		if err := dashboard.Show(args.AutoTrack); err != nil {
+		if err := dashboard.Show(args.AutoTrack, args.Mode); err != nil {
 			return toolError(err), nil, nil
 		}
-		return textToolResult(map[string]any{"ok": true, "auto_track": args.AutoTrack, "message": "已打开或置前桌面实时看板。"}), nil, nil
+		return textToolResult(map[string]any{"ok": true, "auto_track": args.AutoTrack, "mode": args.Mode, "message": "已打开或置前桌面面板/灵动岛。"}), nil, nil
 	})
 
 	mcp.AddTool(server, &mcp.Tool{
