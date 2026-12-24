@@ -10,6 +10,10 @@ export function GetMCPCommand() {
   return window['go']['main']['App']['GetMCPCommand']();
 }
 
+export function GetMonitoringState() {
+  return window['go']['main']['App']['GetMonitoringState']();
+}
+
 export function GetSavedAddress() {
   return window['go']['main']['App']['GetSavedAddress']();
 }

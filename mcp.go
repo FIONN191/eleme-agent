@@ -51,8 +51,14 @@ type selectAddressArgs struct {
 	Remember  bool   `json:"remember" jsonschema:"set true only when the user wants this address remembered as the local default across restarts"`
 }
 
-func runMCP() error {
+type dashboardArgs struct {
+	AutoTrack bool `json:"auto_track,omitempty" jsonschema:"set true to also start live order tracking in the desktop dashboard"`
+}
+
+func runMCP(noDashboard bool) error {
 	manager := NewBrowserManager()
+	defer manager.Close()
+	dashboard := newDashboardLauncher(noDashboard)
 	server := mcp.NewServer(&mcp.Implementation{
 		Name:    "eleme-agent",
 		Version: version,
@@ -60,11 +66,12 @@ func runMCP() error {
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "eleme_open",
-		Description: "Open the official Ele.me H5 home in a dedicated visible phone-shaped browser profile. If login is required, ask the user to sign in manually in that window; never automate login, CAPTCHA, or payment. Returns the current tracker view including saved_address (this machine's remembered default, if any). Opening does not auto-change the delivery destination.",
+		Description: "Open the official Ele.me H5 home in a dedicated visible phone-shaped browser profile, and launch the local desktop dashboard (single-instance) if not already running. If login is required, ask the user to sign in manually in that window; never automate login, CAPTCHA, or payment. Returns the current tracker view including saved_address (this machine's remembered default, if any). Opening does not auto-change the delivery destination.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, _ emptyArgs) (*mcp.CallToolResult, any, error) {
 		if err := manager.OpenEleme(ctx); err != nil {
 			return toolError(err), nil, nil
 		}
+		dashboard.Ensure(false)
 		tracker, err := manager.Tracker(ctx)
 		if err != nil {
 			return toolError(err), nil, nil
@@ -74,16 +81,27 @@ func runMCP() error {
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "eleme_open_orders",
-		Description: "Open the user's official order list in the dedicated browser. Use this to read live delivery progress. Requires the user to have logged in manually. Read-only.",
+		Description: "Open the user's official order list in the dedicated browser and launch the single-instance desktop dashboard with live tracking enabled. Use this to read live delivery progress. Requires the user to have logged in manually. Read-only.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, _ emptyArgs) (*mcp.CallToolResult, any, error) {
 		if err := manager.OpenOrders(ctx); err != nil {
 			return toolError(err), nil, nil
 		}
+		dashboard.Ensure(true)
 		tracker, err := manager.Tracker(ctx)
 		if err != nil {
 			return toolError(err), nil, nil
 		}
 		return textToolResult(tracker), nil, nil
+	})
+
+	mcp.AddTool(server, &mcp.Tool{
+		Name:        "eleme_open_dashboard",
+		Description: "Open the local desktop delivery dashboard window or bring the existing single-instance dashboard to the foreground. Optionally enable live tracking with auto_track=true.",
+	}, func(_ context.Context, _ *mcp.CallToolRequest, args dashboardArgs) (*mcp.CallToolResult, any, error) {
+		if err := dashboard.Show(args.AutoTrack); err != nil {
+			return toolError(err), nil, nil
+		}
+		return textToolResult(map[string]any{"ok": true, "auto_track": args.AutoTrack, "message": "已打开或置前桌面实时看板。"}), nil, nil
 	})
 
 	mcp.AddTool(server, &mcp.Tool{
@@ -94,6 +112,7 @@ func runMCP() error {
 		if err != nil {
 			return toolError(err), nil, nil
 		}
+		dashboard.EnsureOnce(true)
 		return textToolResult(tracker), nil, nil
 	})
 
@@ -106,6 +125,7 @@ func runMCP() error {
 		if err != nil {
 			return toolError(err), nil, nil
 		}
+		dashboard.EnsureOnce(true)
 		return textToolResult(tracker), nil, nil
 	})
 
@@ -157,6 +177,7 @@ func runMCP() error {
 			if err := manager.AttachExisting(ctx); err != nil {
 				return toolError(err), nil, nil
 			}
+			dashboard.EnsureOnce(true)
 			read := manager.LiveTrackerExisting
 			if last != nil && time.Until(deadline) < 10*time.Second {
 				read = manager.TrackerExisting
@@ -199,6 +220,9 @@ func runMCP() error {
 				readings++
 				_ = req.Session.NotifyProgress(ctx, &mcp.ProgressNotificationParams{ProgressToken: token, Progress: readings})
 			}
+		}
+		if err := manager.AttachExisting(ctx); err == nil {
+			dashboard.EnsureOnce(true)
 		}
 		reason, tracker, err := manager.WaitForOrder(ctx, max(args.WithinMeters, 0), time.Duration(limit)*time.Second, 5*time.Second, progress)
 		if err != nil {

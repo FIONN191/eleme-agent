@@ -1,9 +1,9 @@
-# 饿了么 Agent v0.3.3
+# 饿了么 Agent v0.3.4
 
 一个运行在 Windows 本机的「点外卖助手 + 实时送餐看板」：
 
-- **桌面看板**：实时显示商家接单、骑手接单、取餐、配送、送达等阶段，以及官方页面实际渲染出的骑手姓名、预计送达时间、距离和页面动态。
-- **Agent 接入**：提供 18 个 MCP 工具，让支持 MCP 的 Agent 可以观察官方 H5 页面、搜索、选规格、加购物车、带到结算页、选择并记住收货地址，并持续汇报外卖进度。
+- **桌面看板（单实例自动拉起）**：实时显示商家接单、骑手接单、取餐、配送、送达等阶段，以及官方页面实际渲染出的骑手姓名、预计送达时间、距离和页面动态。Agent 开始点单或查单时会自动拉起桌面看板（防重复多开），查单时自动开启实时追踪。
+- **Agent 接入**：提供 19 个 MCP 工具，让支持 MCP 的 Agent 可以观察官方 H5 页面、搜索、选规格、加购物车、带到结算页、选择并记住收货地址、呼出桌面看板，并持续汇报外卖进度。
 - **地址记忆**：Agent 可从官方已保存地址中按用户意图选择「家 / 公司」，也可把选中的地址永久记在本机；之后用默认地址一键重新选择。桌面看板会显示已记住的地址标签。
 - **真人把关**：独立浏览器窗口由用户手动登录；Agent 可以帮你点到结算页，但**不会提交订单、付款、取消、退款、开通会员或打赏**，这些按钮会被程序拦截，需要你在可见浏览器里亲自完成。
 
@@ -134,7 +134,7 @@
 
 ### Agent 的工作流
 
-1. **打开与登录**：`eleme_open`。若返回 `login_required: true` 或 `page_kind: "login"`，Agent 应停下来请用户在独立窗口手动登录；绝不代填账号、验证码或支付信息。
+1. **打开与登录**：`eleme_open`（同时自动拉起单实例桌面看板，无需手动再双击 exe）。若返回 `login_required: true` 或 `page_kind: "login"`，Agent 应停下来请用户在独立窗口手动登录；绝不代填账号、验证码或支付信息。若只想纯后台运行 MCP、不自动打开面板，可在参数中加 `--no-dashboard` 或设置环境变量 `ELEME_AGENT_NO_DASHBOARD=1`。
 2. **选地址（按需）**：`eleme_list_addresses` 查看官方地址；用户指定了「家 / 公司」等并有歧义时先问。确认后 `eleme_select_address`，需要跨重启记住则 `remember: true`。下次用 `eleme_apply_saved_address`。地址选择会改变下单目的地，Agent 不应在用户未授意时擅自改地址。
 3. **观察**：`eleme_observe_page` 返回当前页面的渲染文字和带编号 `e1…` 的可见控件。新 H5 的餐厅名、菜名等可能在 Shadow DOM 中，读取器会穿过开放的 Shadow DOM，不读取 Cookie、Token、网络响应体。
 4. **操作**：只用**最近一次观察**返回的 ref 调用 `eleme_click_element`、`eleme_type_text`、`eleme_scroll_page`。每次点击或输入后重新观察确认，不盲点。
@@ -148,8 +148,9 @@
 
 | 工具 | 用途 | 是否可能改变页面/购物车 |
 | --- | --- | --- |
-| `eleme_open` | 打开官方首页，返回追踪视图 | 导航 |
-| `eleme_open_orders` | 打开官方订单列表 | 导航 |
+| `eleme_open` | 打开官方首页并自动拉起单实例桌面看板，返回追踪视图 | 导航 |
+| `eleme_open_orders` | 打开官方订单列表，并自动拉起桌面看板开启实时追踪 | 导航 |
+| `eleme_open_dashboard` | 打开本地桌面看板，或把已打开的看板置前（可选 `auto_track:true` 同时开启实时追踪） | 仅本地窗口 |
 | `eleme_track_order` | 读取当前订单页/列表并返回结构化进度、指纹 | 只读 |
 | `eleme_get_order_status` | 兼容旧名称，等同 `eleme_track_order` | 只读 |
 | `eleme_open_active_order` | 在订单列表打开第一笔进行中订单详情 | 只读导航 |
@@ -206,9 +207,10 @@
 
 ```powershell
 .\build\bin\eleme-agent.exe --version
-.\build\bin\eleme-agent.exe --track      # 输出当前官方订单页的结构化进度 JSON
-.\build\bin\eleme-agent.exe --observe    # 输出当前页面文字与控件 refs
-.\build\bin\eleme-agent.exe --mcp        # 供 Agent 使用的 MCP stdio 入口
+.\build\bin\eleme-agent.exe --track                # 输出当前官方订单页的结构化进度 JSON
+.\build\bin\eleme-agent.exe --observe              # 输出当前页面文字与控件 refs
+.\build\bin\eleme-agent.exe --mcp                  # 供 Agent 使用的 MCP stdio 入口（点单/查单时自动拉起桌面看板）
+.\build\bin\eleme-agent.exe --mcp --no-dashboard   # 纯后台 MCP 模式，不自动拉起桌面看板
 ```
 
 CLI 的 `--track` / `--observe` 输出 `{"ok":true,"data":…}`；失败时退出码非零。`--observe` 的文字是用户可见页面原文，可能含其自己的收货信息，不要随意转发或写日志。
@@ -256,7 +258,8 @@ CLI 的 `--track` / `--observe` 输出 `{"ok":true,"data":…}`；失败时退�
 | [`live.go`](live.go) | 订单页的定期刷新与刷新失败处理 |
 | [`tracker.go`](tracker.go) | 页面种类、状态规则、进展解析、隐私脱敏、指纹 |
 | [`addresses.go`](addresses.go) / [`preferences.go`](preferences.go) | 官方地址页观察与选择、本机默认地址持久化、脱敏与不透明 ID |
-| [`mcp.go`](mcp.go) | MCP stdio 服务与 18 个工具 |
+| [`dashboard.go`](dashboard.go) | 单实例桌面看板按需拉起与防抖逻辑 |
+| [`mcp.go`](mcp.go) | MCP stdio 服务与 19 个工具 |
 | [`app.go`](app.go) / [`main.go`](main.go) | Wails 后端、轮询事件、CLI 入口 |
 | [`frontend/src/main.js`](frontend/src/main.js) / [`app.css`](frontend/src/app.css) | 桌面看板交互与样式；普通浏览器预览时用示例数据 |
 | [`tracker_test.go`](tracker_test.go) / [`preferences_test.go`](preferences_test.go) | 状态解析、安全拦截、地址记忆与隐私单元测试 |
@@ -282,6 +285,7 @@ wails build
 - **关掉了独立 Chrome 窗口**：再点「打开饿了么」会重新启动；追踪和 `eleme_wait_for_update` 只报告窗口已关闭，不会自动重开。
 - **没有显示骑手位置地图**：H5 不提供连续 GPS 数据，本程序也不抓包或调私有地图接口；看板显示页面实际给出的文字进度。
 - **Agent 说支付按钮被拦截**：这是预期行为。请亲自在独立浏览器中核对订单并提交、付款。
+- **Agent 点单时看不到桌面面板**：`v0.3.4` 起，Agent 调用 `eleme_open` / `eleme_open_orders` / `eleme_track_order` / `eleme_wait_until` 时会自动拉起单实例桌面看板（防重复多开），也可以直接让 Agent 调用 `eleme_open_dashboard` 呼出并置前面板。如果不需要自动弹面板，在 MCP 配置参数里加上 `--no-dashboard` 或设置 `ELEME_AGENT_NO_DASHBOARD=1`。
 - **提示找不到 Chrome 或 Edge**：程序会自动查找常见的 Chrome / Edge / Chromium / Brave 安装目录（含 Windows 的 `%LOCALAPPDATA%` 与 macOS / Linux 标准路径）。如果装在自定义位置，请设置环境变量 `ELEME_AGENT_CHROME` 指向浏览器可执行文件完整路径。
 
 ## 11. 开源协议

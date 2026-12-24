@@ -17,7 +17,8 @@ description: Use when the user asks in Chinese or English to order takeout on El
 
 | 目的 | 工具 | 关键点 |
 | --- | --- | --- |
-| 打开首页 / 订单 | `eleme_open` / `eleme_open_orders` | 返回当前追踪视图；可能需等待页面加载 |
+| 打开首页 / 订单 | `eleme_open` / `eleme_open_orders` | 返回当前追踪视图；自动拉起单实例桌面看板（`eleme_open_orders` 同时自动开启看板追踪） |
+| 呼出桌面看板 | `eleme_open_dashboard` | 打开或置前本地桌面看板；`auto_track:true` 可同时开启实时追踪 |
 | 看页面与 refs | `eleme_observe_page` | 每次交互前先观察；refs 只对当前页面有效 |
 | 滚动加载 | `eleme_scroll_page` | 正数向下；滚完重新观察 |
 | 输入文字 | `eleme_type_text` | 只输入搜索词、备注等非敏感文字 |

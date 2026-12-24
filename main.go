@@ -4,6 +4,7 @@ import (
 	"context"
 	"embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 
@@ -17,11 +18,18 @@ var assets embed.FS
 
 // version uses semantic-looking three-part numbers. User-facing tags are
 // v0.3.1, v0.3.2, …; keep frontend/src/main.js and wails.json in sync.
-const version = "0.3.3"
+const version = "0.3.4"
 
 func printCLI(value any, err error) {
 	if err != nil {
-		data, _ := json.Marshal(map[string]any{"ok": false, "error": map[string]any{"code": "browser_error", "message": err.Error()}})
+		code := "browser_error"
+		message := err.Error()
+		var actionErr *ActionError
+		if errors.As(err, &actionErr) {
+			code = actionErr.Code
+			message = actionErr.Message
+		}
+		data, _ := json.Marshal(map[string]any{"ok": false, "error": map[string]any{"code": code, "message": message}})
 		fmt.Println(string(data))
 		os.Exit(1)
 	}
@@ -30,9 +38,15 @@ func printCLI(value any, err error) {
 }
 
 func main() {
+	noDashboard := false
+	for _, arg := range os.Args[1:] {
+		if arg == "--no-dashboard" {
+			noDashboard = true
+		}
+	}
 	for _, arg := range os.Args[1:] {
 		if arg == "--mcp" {
-			if err := runMCP(); err != nil {
+			if err := runMCP(noDashboard); err != nil {
 				fmt.Fprintln(os.Stderr, err)
 				os.Exit(1)
 			}
@@ -44,11 +58,12 @@ func main() {
 		}
 		if arg == "--help" || arg == "-h" {
 			fmt.Print("饿了么 Agent v" + version + "\n\n")
-			fmt.Print("  eleme-agent.exe                 打开桌面实时进度面板\n")
-			fmt.Print("  eleme-agent.exe --mcp           启动本地 MCP stdio 服务供 Agent 调用\n")
-			fmt.Print("  eleme-agent.exe --track         读取当前官方订单页，输出 JSON（只读）\n")
-			fmt.Print("  eleme-agent.exe --observe       观察当前官方页面文字和可操作控件，输出 JSON（只读）\n")
-			fmt.Print("  eleme-agent.exe --version       显示版本\n")
+			fmt.Print("  eleme-agent.exe                        打开桌面实时进度面板（单实例）\n")
+			fmt.Print("  eleme-agent.exe --mcp                  启动本地 MCP stdio 服务供 Agent 调用\n")
+			fmt.Print("  eleme-agent.exe --mcp --no-dashboard   启动 MCP 服务但不自动拉起桌面面板\n")
+			fmt.Print("  eleme-agent.exe --track                读取当前官方订单页，输出 JSON（只读）\n")
+			fmt.Print("  eleme-agent.exe --observe              观察当前官方页面文字和可操作控件，输出 JSON（只读）\n")
+			fmt.Print("  eleme-agent.exe --version              显示版本\n")
 			return
 		}
 		if arg == "--track" || arg == "--snapshot" {
@@ -68,6 +83,7 @@ func main() {
 	}
 
 	app := NewApp()
+	app.startFromMCP, app.startAutoTrack, _ = parseDashboardFlags(os.Args[1:])
 	err := wails.Run(&options.App{
 		Title:     "饿了么 Agent",
 		Width:     1240,
@@ -79,7 +95,12 @@ func main() {
 		},
 		BackgroundColour: &options.RGBA{R: 247, G: 248, B: 250, A: 1},
 		OnStartup:        app.startup,
+		OnDomReady:       app.domReady,
 		OnShutdown:       app.shutdown,
+		SingleInstanceLock: &options.SingleInstanceLock{
+			UniqueId:               dashboardUniqueID,
+			OnSecondInstanceLaunch: app.onSecondInstanceLaunch,
+		},
 		Bind: []interface{}{
 			app,
 		},

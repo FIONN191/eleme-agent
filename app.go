@@ -8,8 +8,17 @@ import (
 	"sync"
 	"time"
 
+	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
+
+// MonitoringState describes whether the dashboard is actively polling so the
+// frontend stays in sync when monitoring starts automatically from MCP.
+type MonitoringState struct {
+	Active   bool   `json:"active"`
+	Interval int    `json:"interval"`
+	Note     string `json:"note"`
+}
 
 // App exposes desktop controls to the Wails frontend and emits live tracker
 // snapshots. The browser automation lives in BrowserManager, shared in spirit
@@ -18,9 +27,14 @@ type App struct {
 	ctx     context.Context
 	browser *BrowserManager
 
+	startFromMCP   bool
+	startAutoTrack bool
+
 	monitorMu     sync.Mutex
 	monitorCancel context.CancelFunc
 	monitorEvery  int
+	monitorActive bool
+	monitorNote   string
 
 	alertMu    sync.Mutex
 	watch      orderWatch
@@ -31,7 +45,11 @@ type App struct {
 }
 
 func NewApp() *App {
-	a := &App{browser: NewBrowserManager()}
+	a := &App{
+		browser:      NewBrowserManager(),
+		monitorEvery: 5,
+		monitorNote:  "尚未开启",
+	}
 	a.notify = a.systemNotification
 	if prefs, err := a.browser.prefs.Load(); err == nil {
 		a.alertM = prefs.AlertM
@@ -41,6 +59,78 @@ func NewApp() *App {
 
 func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
+}
+
+func (a *App) domReady(ctx context.Context) {
+	a.ctx = ctx
+	if a.startAutoTrack {
+		a.ensureMonitoring()
+		return
+	}
+	if a.startFromMCP {
+		go a.syncTrackerOnce()
+	}
+}
+
+func (a *App) onSecondInstanceLaunch(data options.SecondInstanceData) {
+	fromMCP, autoTrack, focus := parseDashboardFlags(data.Args)
+	if !fromMCP || focus {
+		a.bringToFront()
+	}
+	if autoTrack {
+		a.ensureMonitoring()
+		return
+	}
+	if fromMCP {
+		go a.syncTrackerOnce()
+	}
+}
+
+func (a *App) bringToFront() {
+	if a.ctx == nil {
+		return
+	}
+	runtime.WindowUnminimise(a.ctx)
+	runtime.WindowShow(a.ctx)
+	runtime.Show(a.ctx)
+	runtime.WindowSetAlwaysOnTop(a.ctx, true)
+	runtime.WindowSetAlwaysOnTop(a.ctx, false)
+}
+
+func (a *App) ensureMonitoring() {
+	a.monitorMu.Lock()
+	active := a.monitorActive
+	every := a.monitorEvery
+	a.monitorMu.Unlock()
+	if active {
+		return
+	}
+	if every < 3 {
+		every = 5
+	}
+	a.StartMonitoring(every)
+}
+
+func (a *App) syncTrackerOnce() {
+	if a.ctx == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(a.ctx, 8*time.Second)
+	defer cancel()
+	if tracker, err := a.browser.TrackerExisting(ctx); err == nil && a.ctx.Err() == nil {
+		runtime.EventsEmit(a.ctx, "eleme-tracker", tracker)
+	}
+}
+
+// GetMonitoringState returns the current live-tracking state for frontend sync.
+func (a *App) GetMonitoringState() MonitoringState {
+	a.monitorMu.Lock()
+	defer a.monitorMu.Unlock()
+	return MonitoringState{
+		Active:   a.monitorActive,
+		Interval: a.monitorEvery,
+		Note:     a.monitorNote,
+	}
 }
 
 func (a *App) shutdown(_ context.Context) {
@@ -127,6 +217,9 @@ func (a *App) GetSnapshot() (*Tracker, error) {
 // StartMonitoring polls the rendered page and emits snapshots to the UI.
 // It never calls private APIs or mutates the order.
 func (a *App) StartMonitoring(intervalSeconds int) string {
+	if a.ctx == nil {
+		return "应用尚未就绪"
+	}
 	if intervalSeconds < 3 {
 		intervalSeconds = 3
 	}
@@ -136,6 +229,11 @@ func (a *App) StartMonitoring(intervalSeconds int) string {
 
 	a.notifyInit.Do(func() { a.notifyErr = runtime.InitializeNotifications(a.ctx) })
 
+	note := fmt.Sprintf("实时追踪已开启 · 每 %d 秒读取一次", intervalSeconds)
+	if a.notifyErr != nil {
+		note += " · 系统通知不可用"
+	}
+
 	a.monitorMu.Lock()
 	if a.monitorCancel != nil {
 		a.monitorCancel()
@@ -143,7 +241,15 @@ func (a *App) StartMonitoring(intervalSeconds int) string {
 	ctx, cancel := context.WithCancel(a.ctx)
 	a.monitorCancel = cancel
 	a.monitorEvery = intervalSeconds
+	a.monitorActive = true
+	a.monitorNote = note
 	a.monitorMu.Unlock()
+
+	runtime.EventsEmit(a.ctx, "eleme-monitoring", MonitoringState{
+		Active:   true,
+		Interval: intervalSeconds,
+		Note:     note,
+	})
 
 	go func() {
 		ticker := time.NewTicker(time.Duration(intervalSeconds) * time.Second)
@@ -166,10 +272,6 @@ func (a *App) StartMonitoring(intervalSeconds int) string {
 		}
 	}()
 
-	note := fmt.Sprintf("实时追踪已开启 · 每 %d 秒读取一次", intervalSeconds)
-	if a.notifyErr != nil {
-		note += " · 系统通知不可用"
-	}
 	return note
 }
 
@@ -215,10 +317,20 @@ func (a *App) pollTracker(ctx context.Context, launch bool, prefocused *bool) *T
 
 func (a *App) StopMonitoring() string {
 	a.monitorMu.Lock()
-	defer a.monitorMu.Unlock()
 	if a.monitorCancel != nil {
 		a.monitorCancel()
 		a.monitorCancel = nil
+	}
+	a.monitorActive = false
+	a.monitorNote = "已暂停实时追踪"
+	every := a.monitorEvery
+	a.monitorMu.Unlock()
+	if a.ctx != nil {
+		runtime.EventsEmit(a.ctx, "eleme-monitoring", MonitoringState{
+			Active:   false,
+			Interval: every,
+			Note:     "已暂停实时追踪",
+		})
 	}
 	return "已暂停实时追踪"
 }

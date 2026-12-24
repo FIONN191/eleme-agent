@@ -1,6 +1,7 @@
 import {
   GetAlertDistance,
   GetMCPCommand,
+  GetMonitoringState,
   GetSavedAddress,
   GetTracker,
   OpenEleme,
@@ -93,11 +94,14 @@ const demoApi = {
   async GetAlertDistance() {
     return state.alertDistance;
   },
+  async GetMonitoringState() {
+    return {active: state.monitoring, interval: state.interval, note: state.monitorNote};
+  },
   async SetAlertDistance() {},
 };
 
 const api = native
-  ? {GetAlertDistance, GetMCPCommand, GetSavedAddress, GetTracker, OpenEleme, OpenOrders, SetAlertDistance, StartMonitoring, StopMonitoring}
+  ? {GetAlertDistance, GetMCPCommand, GetMonitoringState, GetSavedAddress, GetTracker, OpenEleme, OpenOrders, SetAlertDistance, StartMonitoring, StopMonitoring}
   : demoApi;
 
 const state = {
@@ -106,7 +110,7 @@ const state = {
   monitoring: native ? false : true,
   everMonitored: native ? false : true,
   interval: 5,
-  alertDistance: 0,
+  alertDistance: native ? 0 : 500,
   history: [],
   seen: new Set(),
   mcpCommand: '',
@@ -137,7 +141,7 @@ app.innerHTML = `
       <div class="brand">
         <div class="brand-mark">${ICONS.bowl}</div>
         <div class="brand-copy">
-          <div class="brand-line"><h1>饿了么 Agent</h1><span class="version-tag">LOCAL · v0.3.3</span></div>
+          <div class="brand-line"><h1>饿了么 Agent</h1><span class="version-tag">LOCAL · v0.3.4</span></div>
           <p>帮你找店、选餐、加购，也替你盯着那顿饭什么时候到。</p>
         </div>
       </div>
@@ -192,7 +196,7 @@ app.innerHTML = `
           <h3>把点餐交给 Agent</h3>
           <p>说想吃什么，让 Agent 帮你找店、选餐、加购物车，记住常送地址，再一起盯着外卖到门口。</p>
           <div class="mcp-box">
-            <div class="mcp-box-head"><span>MCP 启动命令</span><span class="tool-count">18 个工具</span></div>
+            <div class="mcp-box-head"><span>MCP 启动命令</span><span class="tool-count">19 个工具</span></div>
             <div class="mcp-command-row">
               <code id="mcpCommand">eleme-agent.exe --mcp</code>
               <button class="copy-btn" id="copyBtn" type="button" aria-label="复制 MCP 启动命令">${ICONS.copy}<span id="copyLabel">复制</span></button>
@@ -650,10 +654,24 @@ $('alertOptions').addEventListener('click', async (event) => {
   renderAll();
 });
 
+function applyMonitoringState(info) {
+  if (!info) return;
+  if (typeof info.interval === 'number' && [3, 5, 10].includes(info.interval)) {
+    state.interval = info.interval;
+  }
+  state.monitoring = Boolean(info.active);
+  if (state.monitoring) state.everMonitored = true;
+  if (info.note) state.monitorNote = info.note;
+  renderAll();
+}
+
 if (native) {
   EventsOn('eleme-tracker', (tracker) => {
     // Failures are rendered too: an old status must never look like a live one.
     applyTracker(tracker);
+  });
+  EventsOn('eleme-monitoring', (info) => {
+    applyMonitoringState(info);
   });
   api.GetMCPCommand().then((command) => {
     state.mcpCommand = command || '';
@@ -663,6 +681,11 @@ if (native) {
     state.alertDistance = metres || 0;
     renderAll();
   }).catch(() => {});
+  if (typeof window.go?.main?.App?.GetMonitoringState === 'function') {
+    api.GetMonitoringState().then((info) => {
+      applyMonitoringState(info);
+    }).catch(() => {});
+  }
   api.GetSavedAddress().then((address) => {
     state.savedAddress = address || null;
     renderSavedAddress();

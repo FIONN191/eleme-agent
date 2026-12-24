@@ -499,10 +499,12 @@ func TestDashboardShowsLostConnection(t *testing.T) {
 	server := httptest.NewServer(http.FileServer(http.FS(dist)))
 	defer server.Close()
 	const stubs = `
-		window.runtime={EventsOnMultiple:function(name,callback){ window.emitTracker=callback; return function(){}; }};
+		window.__events={};
+		window.runtime={EventsOnMultiple:function(name,callback){ window.__events[name]=callback; if(name==='eleme-tracker') window.emitTracker=callback; return function(){}; }};
 		window.go={main:{App:{
 			GetMCPCommand:async function(){return '';}, GetSavedAddress:async function(){return {title:'示例花园',alias:'家'};},
-			GetAlertDistance:async function(){return 0;}, SetAlertDistance:async function(metres){window.alertDistance=metres;},
+			GetAlertDistance:async function(){return 0;}, GetMonitoringState:async function(){return {active:false,interval:5,note:'尚未开启'};},
+			SetAlertDistance:async function(metres){window.alertDistance=metres;},
 			StartMonitoring:async function(){return '已开启';}, StopMonitoring:async function(){return '已暂停';}
 		}}};`
 	if err := b.run(context.Background(), chromedp.ActionFunc(func(ctx context.Context) error {
@@ -517,6 +519,11 @@ func TestDashboardShowsLostConnection(t *testing.T) {
 		data, _ := json.Marshal(tracker)
 		b.eval(t, "(window.emitTracker("+string(data)+"),1)")
 	}
+	b.eval(t, `(window.__events['eleme-monitoring']({active:true,interval:10,note:'实时追踪已开启 · 每 10 秒读取一次'}),1)`)
+	if got := text("monitorStateText") + "|" + b.eval(t, "document.querySelector('[data-interval].active').textContent"); got != "正在追踪|10 秒" {
+		t.Errorf("monitoring event sync = %q, want 正在追踪|10 秒", got)
+	}
+	b.eval(t, `(window.__events['eleme-monitoring']({active:false,interval:5,note:'已暂停实时追踪'}),1)`)
 	b.eval(t, "(document.getElementById('monitorBtn').click(),1)")
 	time.Sleep(200 * time.Millisecond)
 	saved := &SavedAddress{Title: "示例花园", Alias: "家"}

@@ -6,6 +6,8 @@ export function GetAlertDistance():Promise<number>;
 
 export function GetMCPCommand():Promise<string>;
 
+export function GetMonitoringState():Promise<main.MonitoringState>;
+
 export function GetSavedAddress():Promise<main.SavedAddress>;
 
 export function GetSnapshot():Promise<main.Tracker>;

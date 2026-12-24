@@ -1,5 +1,21 @@
 export namespace main {
 	
+	export class MonitoringState {
+	    active: boolean;
+	    interval: number;
+	    note: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new MonitoringState(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.active = source["active"];
+	        this.interval = source["interval"];
+	        this.note = source["note"];
+	    }
+	}
 	export class OrderProgress {
 	    status_key: string;
 	    status_label: string;
