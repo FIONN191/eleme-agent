@@ -44,6 +44,7 @@ type Tracker struct {
 	Stale         bool           `json:"stale,omitempty"`          // the last reload failed; this is an earlier reading
 	Fingerprint   string         `json:"fingerprint"`
 	Error         string         `json:"error,omitempty"`
+	AlertProblem  string         `json:"alert_problem,omitempty"` // why the desktop app cannot send notifications
 	SavedAddress  *SavedAddress  `json:"saved_address"`
 }
 
@@ -82,11 +83,15 @@ var statusRules = []statusRule{
 }
 
 var (
-	phoneRE        = regexp.MustCompile(`1[3-9]\d{9}`)
-	orderDigitsRE  = regexp.MustCompile(`\d[\d ]{5,}\d`)
-	inlineOrderRE  = regexp.MustCompile(`订单(?:号|编号)[：:\s]*([0-9][0-9 ]{5,}[0-9])`)
-	etaLineRE      = regexp.MustCompile(`预计.{0,16}(送达|到达|分钟)|预计\s*\d{1,2}:\d{2}|约\s*\d+\s*分钟|还需\s*\d+\s*分钟|还有\s*\d+\s*分钟|最早.{0,10}送达|\d{1,2}:\d{2}\s*前送达|预计送达时间`)
-	distanceRE     = regexp.MustCompile(`(?i)距(?:离)?(?:你|您|商家|收货地址|目标)?\s*[：:]?\s*\d+(?:\.\d+)?\s*(?:km|公里|千米|米|m)`)
+	phoneRE       = regexp.MustCompile(`1[3-9]\d{9}`)
+	orderDigitsRE = regexp.MustCompile(`\d[\d ]{5,}\d`)
+	inlineOrderRE = regexp.MustCompile(`订单(?:号|编号)[：:\s]*([0-9][0-9 ]{5,}[0-9])`)
+	etaLineRE     = regexp.MustCompile(`预计.{0,16}(送达|到达|分钟)|预计\s*\d{1,2}:\d{2}|约\s*\d+\s*分钟|还需\s*\d+\s*分钟|还有\s*\d+\s*分钟|最早.{0,10}送达|\d{1,2}:\d{2}\s*前送达|预计送达时间`)
+	distanceRE    = regexp.MustCompile(`(?i)距(?:离)?(?:你|您|商家|收货地址|目标)?\s*[：:]?\s*\d+(?:\.\d+)?\s*(?:km|公里|千米|米|m)`)
+	// "商家距您 480m" is about the restaurant, not about the rider.
+	merchantToUserRE = regexp.MustCompile(`(?:商家|店铺|门店|餐厅|商户|本店)(?:离|地址|位置)?\s*距(?:离)?(?:你|您)`)
+	// Sentences about what happens once an order is over are not its status.
+	conditionalRE  = regexp.MustCompile(`(?:完成|送达|送到|签收|取消|关闭|退款)(?:之后|以后|后[^门]|后$|时[^间]|时$)|将.{0,4}(?:取消|关闭|完成)|^(?:如[^约期]|若|一旦)`)
 	toUserRE       = regexp.MustCompile(`(?i)距(?:离)?(?:你|您|收货地址|目标)\s*[：:]?\s*(\d+(?:\.\d+)?)\s*(km|公里|千米|米|m)`)
 	splitLabelRE   = regexp.MustCompile(`^(?:预计|距(?:离)?(?:你|您))$`)
 	riderInlineRE  = regexp.MustCompile(`^(?:配送)?(?:骑手|骑士)[：:\s]+([^\s，,。]{1,18})$`)
@@ -145,22 +150,40 @@ func classifyStatus(candidate string) (statusRule, bool) {
 	return statusRule{}, false
 }
 
+// over is true for a status that ends the order.
+func (r statusRule) over() bool { return r.stage < 0 || r.stage >= len(stageLabels)-1 }
+
+// statusHeading cleans up the dedicated status heading; "" when there is none.
+func statusHeading(titleHint string) string {
+	hint := strings.Join(strings.Fields(titleHint), " ")
+	if hint == "标题" || utf8.RuneCountInString(hint) > 76 {
+		return ""
+	}
+	return hint
+}
+
 // extractStatus prefers the dedicated status heading on a detail page and
-// falls back to the first short rendered line carrying a known status.
+// falls back to the first short rendered line carrying a known status. Other
+// lines never end an order against a heading that says something else: they are
+// often about later, like "订单完成后可申请发票".
 func extractStatus(lines []string, titleHint string) (raw string, rule statusRule, ok bool) {
-	hint := strings.Join(strings.Fields(strings.TrimSpace(titleHint)), " ")
-	if hint != "" && hint != "标题" && utf8.RuneCountInString(hint) <= 76 {
-		if rule, found := classifyStatus(hint); found {
-			return hint, rule, true
-		}
+	hint := statusHeading(titleHint)
+	if rule, found := classifyStatus(hint); found {
+		return hint, rule, true
 	}
 	for _, line := range lines {
 		if utf8.RuneCountInString(line) > 76 || phoneRE.MatchString(line) {
 			continue
 		}
-		if rule, found := classifyStatus(line); found {
-			return line, rule, true
+		rule, found := classifyStatus(line)
+		if !found || rule.over() && (hint != "" || conditionalRE.MatchString(strings.ReplaceAll(line, " ", ""))) {
+			continue
 		}
+		// Show the official wording even though it is not known.
+		if hint != "" && !etaLineRE.MatchString(hint) && !phoneRE.MatchString(hint) {
+			line = hint
+		}
+		return line, rule, true
 	}
 	return "", statusRule{}, false
 }
@@ -216,28 +239,26 @@ func extractETA(lines []string, rawStatus string) string {
 	return ""
 }
 
-// extractDistance returns the first distance on the page. Metres are only given
-// when it is the distance to the user; it can also be the one to the merchant.
+// extractDistance returns the rider's distance to the user, or else the first
+// other distance on the page, such as the one to the merchant, without metres.
 func extractDistance(lines []string) (text string, metres int) {
 	for _, line := range lines {
-		if utf8.RuneCountInString(line) > 60 || phoneRE.MatchString(line) {
+		if utf8.RuneCountInString(line) > 60 || phoneRE.MatchString(line) || merchantToUserRE.MatchString(line) {
 			continue
 		}
-		text = strings.TrimSpace(distanceRE.FindString(line))
-		if text == "" {
-			continue
-		}
-		if match := toUserRE.FindStringSubmatch(text); match != nil {
+		if match := toUserRE.FindStringSubmatch(line); match != nil {
 			value, _ := strconv.ParseFloat(match[1], 64)
 			unit := strings.ToLower(match[2])
 			if unit != "米" && unit != "m" {
 				value *= 1000
 			}
-			metres = max(1, int(math.Round(value)))
+			return strings.TrimSpace(match[0]), max(1, int(math.Round(value)))
 		}
-		return text, metres
+		if text == "" {
+			text = strings.TrimSpace(distanceRE.FindString(line))
+		}
 	}
-	return "", 0
+	return text, 0
 }
 
 // withoutDistance drops the constantly changing distance from a line.
@@ -333,7 +354,7 @@ func ParseOrderProgress(raw, titleHint string) *OrderProgress {
 
 // finished is true once nothing more will happen to the order.
 func (o *OrderProgress) finished() bool {
-	return o.Stage < 0 || o.Stage >= len(stageLabels)-1
+	return statusRule{stage: o.Stage}.over()
 }
 
 func stageLabel(stage int) string {

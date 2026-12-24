@@ -66,6 +66,7 @@ type BrowserManager struct {
 	refreshEvery     time.Duration
 	refreshEverySlow time.Duration
 	refreshIdle      time.Duration
+	refreshHeld      time.Duration
 }
 
 func NewBrowserManager() *BrowserManager {
@@ -92,6 +93,7 @@ func NewBrowserManager() *BrowserManager {
 		refreshEvery:     defaultRefreshEvery,
 		refreshEverySlow: defaultRefreshEverySlow,
 		refreshIdle:      defaultRefreshIdle,
+		refreshHeld:      defaultRefreshHeld,
 	}
 }
 
@@ -366,7 +368,9 @@ const pageStateJS = `(function(){` + jsCore + `
   }
   var active=elemeActiveElement();
   var busy=!!active && (/^(INPUT|TEXTAREA|SELECT|IFRAME)$/.test(active.tagName||'') || active.isContentEditable);
-  return JSON.stringify({url:location.href,title:elemeClean(document.title),text:text,titleHint:hint,cards:cards,distance:distance,ageMs:now,idleMs:now-touched.at,busy:busy});
+  if(!busy) touched.held=null;
+  else if(touched.held!==active){ touched.held=active; touched.heldAt=now; }
+  return JSON.stringify({url:location.href,title:elemeClean(document.title),text:text,titleHint:hint,cards:cards,distance:distance,ageMs:now,idleMs:now-touched.at,busy:busy,heldMs:busy?now-touched.heldAt:0});
 })()`
 
 type rawPageState struct {
@@ -379,6 +383,7 @@ type rawPageState struct {
 	AgeMS     float64        `json:"ageMs"`    // time since the document was loaded
 	IdleMS    float64        `json:"idleMs"`   // time since the page was last touched
 	Busy      bool           `json:"busy"`     // an input or embedded frame has focus
+	HeldMS    float64        `json:"heldMs"`   // for how long it has had it
 }
 
 // rawOrderCard is one order in the order list.
@@ -515,9 +520,13 @@ func (b *BrowserManager) trackerFromState(state *rawPageState) *Tracker {
 			tracker.Notice = "订单页已打开，但没有识别到订单状态。"
 		}
 	case "order_detail":
-		if p := ParseOrderProgress(state.Text+"\n"+state.Distance, state.TitleHint); p != nil {
+		// The map bubble comes first: it is certain to be about the rider.
+		if p := ParseOrderProgress(state.Distance+"\n"+state.Text, state.TitleHint); p != nil {
 			tracker.Order = p
 			tracker.LoggedIn = true
+		} else if heading := statusHeading(state.TitleHint); heading != "" {
+			tracker.LoggedIn = true
+			tracker.Notice = "官方页面显示的状态是“" + truncateRunes(maskPhones(heading), 30) + "”，程序还不认识这个状态。请以官方页面为准。"
 		} else {
 			tracker.Notice = "这是订单详情页，但页面文字中没有识别到配送状态；请稍等页面加载完成后再刷新。"
 		}
@@ -739,6 +748,11 @@ func (b *BrowserManager) focusActiveOrderMode(ctx context.Context, launch bool) 
 	if err != nil {
 		return false, err
 	}
+	// The dashboard and an agent share the tab, so the other one may have opened
+	// the order already.
+	if current := b.trackerFromState(state); current.PageKind == "order_detail" {
+		return current.Order != nil && !current.Order.finished(), nil
+	}
 	_, position, active, _ := activeCard(state.Cards)
 	if !active {
 		return false, nil
@@ -784,6 +798,49 @@ func (b *BrowserManager) focusActiveOrderMode(ctx context.Context, launch bool) 
 		return false, b.navigateMode(ctx, b.ordersURL, 1800*time.Millisecond, launch)
 	}
 	return false, nil
+}
+
+// orderFocus keeps whoever follows an order on its detail page, the only one
+// that shows the rider's distance.
+type orderFocus struct {
+	opened    bool      // the order was opened before
+	listSince time.Time // since when the browser has been back on the order list
+}
+
+// keepOrderOpen opens the active order when the browser shows the order list.
+// The first time it does so at once. After that somebody went back to the list
+// on purpose, so it waits until they have left the page alone for a while. Only
+// errors that end the reading are returned.
+func (b *BrowserManager) keepOrderOpen(ctx context.Context, focus *orderFocus) error {
+	read := b.readPageStateRetryMode
+	if focus.opened {
+		read = b.readPageStateMode // the reading that follows retries anyway
+	}
+	state, err := read(ctx, false)
+	if err != nil {
+		if ctx.Err() != nil || isTerminalTrackerErr(err) {
+			return err
+		}
+		return nil
+	}
+	if kind, _ := ClassifyPage(state.URL); kind != "orders" {
+		focus.listSince = time.Time{}
+		return nil
+	}
+	if focus.listSince.IsZero() {
+		focus.listSince = time.Now()
+	}
+	if focus.opened && (state.Busy || state.idle() < b.refreshIdle || time.Since(focus.listSince) < b.refreshIdle) {
+		return nil
+	}
+	opened, err := b.FocusActiveOrderExisting(ctx)
+	if err != nil && (ctx.Err() != nil || isTerminalTrackerErr(err)) {
+		return err
+	}
+	if opened {
+		*focus = orderFocus{opened: true}
+	}
+	return nil
 }
 
 // ActionError is a policy refusal or stale-reference error safe to show to an

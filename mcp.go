@@ -158,7 +158,7 @@ func runMCP(noDashboard bool) error {
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "eleme_open_active_order",
-		Description: "When the visible order list contains an in-progress order, open its detail view so rider/ETA progress can be rendered. Returns whether a detail was opened. Read-only navigation; does not call private APIs.",
+		Description: "When the visible order list contains an in-progress order, open its detail view so rider/ETA progress can be rendered. Returns whether an in-progress order's detail is open now, also when it already was. Read-only navigation; does not call private APIs.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, _ emptyArgs) (*mcp.CallToolResult, any, error) {
 		opened, err := manager.FocusActiveOrder(ctx)
 		if err != nil {
@@ -286,7 +286,7 @@ func runMCP(noDashboard bool) error {
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "eleme_click_element",
-		Description: "Click a visible element ref returned by the latest observation. Allowed for normal shopping: opening a restaurant, choosing specs, adding to cart, going to checkout, searching, switching tabs. Refuses submission/payment/cancel/refund/logout or other high-impact controls with code human_confirmation_required: the human must perform those in the visible browser. On a page that can place an order, only clearly harmless controls (notes, tableware, coupons, address, delivery time, back) are allowed. Refuses with code obscured when something covers the control. Never logs in for the user. Observe again after clicking.",
+		Description: "Click a visible element ref returned by the latest observation. Allowed for normal shopping: opening a restaurant, choosing specs, adding to cart, going to checkout, searching, switching tabs. Refuses submission/payment/cancel/refund/logout or other high-impact controls, and the yes button of dialogs about them, with code human_confirmation_required: the human must perform those in the visible browser. On a page that can place an order, only clearly harmless controls (notes, tableware, coupons, address, delivery time, back) are allowed. Refuses with code obscured when something covers the control. Never logs in for the user. Observe again after clicking.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args clickArgs) (*mcp.CallToolResult, any, error) {
 		message, err := manager.ClickRef(ctx, args.Ref)
 		if err != nil {

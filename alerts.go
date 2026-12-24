@@ -16,6 +16,7 @@ const (
 
 const (
 	noOrderPatience   = 60 * time.Second // how long the order page may be out of sight
+	blindPatience     = 60 * time.Second // the same, before the desktop app says so
 	maxFailedReadings = 5
 )
 
@@ -70,6 +71,51 @@ func (w *orderWatch) preview(tracker *Tracker, within int) (string, orderWatch) 
 	return event, next
 }
 
+// sightWatch notices when an order in progress can no longer be followed.
+// Without it, silence would look the same as "the rider is not here yet".
+type sightWatch struct {
+	unpaid bool      // the order was waiting for payment, so leaving its page is normal
+	since  time.Time // since when nothing current could be read
+	told   bool      // this gap was already reported
+}
+
+// step takes one reading and returns true once per gap, when it has lasted for
+// blindPatience. following says whether an order is still in progress.
+func (s *sightWatch) step(following bool, tracker *Tracker, now time.Time) bool {
+	order := tracker.Order
+	// While an order is followed, a finished one on screen is some other order.
+	if !following || (order != nil && !tracker.Stale && !order.finished()) {
+		*s = sightWatch{unpaid: following && order.StatusKey == "pending_payment"}
+		return false
+	}
+	if s.unpaid || s.told {
+		return false
+	}
+	if s.since.IsZero() {
+		s.since = now
+	}
+	s.told = now.Sub(s.since) >= blindPatience
+	return s.told
+}
+
+// blindText is the system notification for a gap.
+func blindText(tracker *Tracker) (title, body string) {
+	reason := "独立浏览器离开了订单页。"
+	switch {
+	case tracker.LoginRequired:
+		reason = "饿了么要求重新登录或验证。"
+	case tracker.Error != "":
+		reason = "独立浏览器已关闭或没有响应，也可能有弹窗在等你处理。"
+	case tracker.Stale:
+		reason = "官方订单页一直刷新失败。"
+	case tracker.Order != nil:
+		reason = "独立浏览器现在显示的是另一笔已结束的订单。"
+	case tracker.PageKind == "orders" || tracker.PageKind == "order_detail":
+		reason = "订单页上读不到这笔订单的状态。"
+	}
+	return "暂时看不到骑手进度", reason + "恢复之前不会有靠近或送达提醒，请在看板点“打开订单”查看。"
+}
+
 // alertText is the system notification for an event.
 func alertText(event string, order *OrderProgress) (title, body string) {
 	switch event {
@@ -90,12 +136,12 @@ func (b *BrowserManager) WaitForOrder(ctx context.Context, within int, limit, ev
 		watch    orderWatch
 		last     *Tracker
 		failures int
-		focused  bool
+		focus    orderFocus
 		deadline = time.Now().Add(limit)
 		lastSeen = time.Now()
 	)
 	for {
-		tracker, err := b.watchOnce(ctx, &focused)
+		tracker, err := b.watchOnce(ctx, &focus)
 		var actionErr *ActionError
 		switch {
 		case ctx.Err() != nil:
@@ -141,27 +187,14 @@ func (b *BrowserManager) WaitForOrder(ctx context.Context, within int, limit, ev
 	}
 }
 
-// watchOnce reads the order page, opening the active order once if the browser
-// shows the order list. It never reopens a window the user has closed.
-func (b *BrowserManager) watchOnce(ctx context.Context, focused *bool) (*Tracker, error) {
+// watchOnce reads the order page, opening the active order if the browser shows
+// the order list. It never reopens a window the user has closed.
+func (b *BrowserManager) watchOnce(ctx context.Context, focus *orderFocus) (*Tracker, error) {
 	if err := b.AttachExisting(ctx); err != nil {
 		return nil, err
 	}
-	if !*focused {
-		current, err := b.TrackerExisting(ctx)
-		if err != nil {
-			if ctx.Err() != nil || isTerminalTrackerErr(err) {
-				return nil, err
-			}
-		} else if current.PageKind == "orders" {
-			opened, focusErr := b.FocusActiveOrderExisting(ctx)
-			if focusErr != nil && (ctx.Err() != nil || isTerminalTrackerErr(focusErr)) {
-				return nil, focusErr
-			}
-			if opened {
-				*focused = true
-			}
-		}
+	if err := b.keepOrderOpen(ctx, focus); err != nil {
+		return nil, err
 	}
 	return b.LiveTrackerExisting(ctx)
 }

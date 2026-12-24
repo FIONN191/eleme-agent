@@ -257,6 +257,72 @@ func TestDistanceToUser(t *testing.T) {
 	}
 }
 
+// Lines about later must not end an order that is still on its way.
+func TestFooterDoesNotEndTheOrder(t *testing.T) {
+	cases := []struct{ name, text, heading, key, raw string }{
+		{"unknown heading, invoice footer", "骑手乘坐飞船\n订单完成后可申请发票", "骑手乘坐飞船", "", ""},
+		{"unknown heading, progress bar", "骑手乘坐飞船\n配送中\n已送达", "骑手乘坐飞船", "delivering", "骑手乘坐飞船"},
+		{"arrival time as heading", "预计 19:25 送达\n骑手正在送货\n已送达", "预计 19:25 送达", "delivering", "骑手正在送货"},
+		{"known heading", "骑手正在送货\n订单完成后可申请发票", "骑手正在送货", "delivering", "骑手正在送货"},
+		{"no heading, footers only", "商品已送达后可评价\n订单完成后可申请发票\n如订单已取消，款项将退回\n支付超时订单将自动取消", "", "", ""},
+		{"no heading, really delivered", "订单已送达，请及时取餐\n订单完成后可申请发票", "", "delivered", "订单已送达，请及时取餐"},
+		{"placeholder heading", "标题\n已送到指定位置", "标题", "delivered", "已送到指定位置"},
+		{"cancelled for not paying", "支付超时，订单已自动取消", "", "cancelled", "支付超时，订单已自动取消"},
+	}
+	for _, tc := range cases {
+		key, raw := "", ""
+		if order := ParseOrderProgress(tc.text, tc.heading); order != nil {
+			key, raw = order.StatusKey, order.RawStatus
+		}
+		if key != tc.key || raw != tc.raw {
+			t.Errorf("%s: %q %q, want %q %q", tc.name, key, raw, tc.key, tc.raw)
+		}
+	}
+}
+
+func TestRiderDistanceBeatsMerchantDistance(t *testing.T) {
+	cases := []struct {
+		lines  []string
+		text   string
+		metres int
+	}{
+		{[]string{"商家距您 480m", "距你 2.5km"}, "距你 2.5km", 2500},
+		{[]string{"距商家 300m", "距你 450m"}, "距你 450m", 450},
+		{[]string{"距商家 300m · 距你 450m"}, "距你 450m", 450},
+		{[]string{"商家自配送 距您 480m"}, "距您 480m", 480},
+		{[]string{"门店地址距您 480m"}, "", 0},
+		{[]string{"距商家 300m"}, "距商家 300m", 0},
+	}
+	for _, tc := range cases {
+		if text, metres := extractDistance(tc.lines); text != tc.text || metres != tc.metres {
+			t.Errorf("%q => %q %d, want %q %d", tc.lines, text, metres, tc.text, tc.metres)
+		}
+	}
+}
+
+func TestOrderPageLabels(t *testing.T) {
+	for _, label := range []string{"确定", "确 认", "好的", "是的", "取消", "确认取消", "仍要取消", "退款", "仅退款", "申请取消", "不要了", "删除"} {
+		if !isOrderChange(label) {
+			t.Errorf("%q was not left to the human on an order page", label)
+		}
+	}
+	for _, label := range []string{"全部", "已取消", "退款/售后", "待收货", "收货地址", "我知道了", "再买一单", "返回", "查看更多", "示例汉堡 已送达 套餐 共1件 不支持无理由退款"} {
+		if isOrderChange(label) {
+			t.Errorf("harmless label %q was blocked on an order page", label)
+		}
+	}
+	for _, label := range []string{"立即开通", "同意并开通", "确认购买", "去买单", "已优惠¥5 去买单", "结账", "我要退款", "仅退款"} {
+		if !isGuardedLabel(label) {
+			t.Errorf("%q was not left to the human", label)
+		}
+	}
+	for _, label := range []string{"选好了", "去结算", "确定", "示例奶茶店 月售 999 限时特惠 马上买单更划算"} {
+		if isGuardedLabel(label) {
+			t.Errorf("ordinary label %q was blocked", label)
+		}
+	}
+}
+
 func TestInteractiveOriginAllowlist(t *testing.T) {
 	b := &BrowserManager{homeURL: elemeURL}
 	for _, allowed := range []string{

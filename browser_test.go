@@ -177,6 +177,12 @@ func TestClickNeverSubmits(t *testing.T) {
 		// page must also be recognised by its content.
 		{"price on an unrecognised page", "/unknown/index", `<div ` + submit + ` style="padding:20px"><span>合计¥25.8</span> <span>提交订单</span></div>`, "合计", "human_confirmation_required"},
 		{"unknown control next to a submit button", "/unknown/index", `<button ` + submit + `>好的</button><div style="height:500px"></div><button>提交订单</button>`, "好的", "human_confirmation_required"},
+		{"yes to cancelling the order", "/order-detail/index", `<div style="padding:9px"><p>确定要取消订单吗？</p><button ` + submit + `>确定</button></div>`, "确定", "human_confirmation_required"},
+		{"yes to confirming receipt", "/order-detail/index", `<div style="padding:9px"><p>确认收货后将无法退款</p><div class="btn" ` + submit + `>确认</div></div>`, "确认", "human_confirmation_required"},
+		{"yes to a refund in the list", "/order-list/index", `<div style="padding:9px"><p>确定申请退款吗？</p><button ` + submit + `>好的</button></div>`, "好的", "human_confirmation_required"},
+		{"yes to password-free payment", "/shop/index", `<div style="padding:9px"><p>是否开通免密支付？</p><div><button>暂不</button><button ` + submit + `>同意</button></div></div>`, "同意", "human_confirmation_required"},
+		{"yes to clearing the cart", "/shop/index", `<div style="position:fixed;inset:0"><p>确定清空购物车吗？</p><button ` + submit + `>确定</button></div>`, "确定", "human_confirmation_required"},
+		{"settling the bill on checkout", "/checkout/index", `<button ` + submit + `>已优惠¥5 去买单</button>`, "去买单", "human_confirmation_required"},
 		{"pay button of an unpaid order", "/order-list/index", `<div ` + submit + `><span>¥12</span><span>共1件</span><span>去支付</span></div>`, "共1件", "human_confirmation_required"},
 	}
 	for _, tc := range cases {
@@ -210,6 +216,9 @@ func TestOrdinaryClicksStillWork(t *testing.T) {
 		{"search button with a submit class", "/index/index", `<button class="search-submit" ` + ok + `>搜索</button>`, "搜索"},
 		{"overlay inside the same search box", "/index/index", `<div style="position:relative;height:40px"><span>搜索商家</span><i ` + ok + ` style="position:absolute;inset:0"></i></div>`, "搜索商家"},
 		{"note on checkout", "/checkout/index", `<div ` + ok + `><span>备注</span></div><div style="height:600px"></div><button>提交订单</button>`, "备注"},
+		{"yes in a dish dialog", "/shop/index", `<div style="padding:9px"><p>珍珠奶茶 大杯 热 开通会员立减5元 下单后不可修改 不支持退款</p><button>取消</button><button ` + ok + `>确定</button></div>`, "确定"},
+		{"refund tab", "/order-list/index", `<div role="tab" ` + ok + `>退款/售后</div>`, "退款/售后"},
+		{"closing a hint on an order", "/order-detail/index", `<div style="padding:9px"><p>骑手正在送货</p><button ` + ok + `>我知道了</button></div>`, "我知道了"},
 		{"unpaid tab", "/order-list/index", `<div role="tab" ` + ok + `>待支付</div><div style="height:500px"></div><button>去支付</button>`, "待支付"},
 	}
 	for _, tc := range cases {
@@ -403,8 +412,8 @@ func TestReopenAfterWindowClosed(t *testing.T) {
 	time.Sleep(time.Second)
 
 	// Background polling reports the closed window and does not reopen it.
-	prefocused := false
-	tracker := app.pollTracker(context.Background(), false, &prefocused)
+	var focus orderFocus
+	tracker := app.pollTracker(context.Background(), false, &focus)
 	if tracker.PageKind != "error" || !strings.Contains(tracker.Notice, "已关闭") {
 		t.Errorf("polling after close: %+v", tracker)
 	}
@@ -414,7 +423,7 @@ func TestReopenAfterWindowClosed(t *testing.T) {
 	if err := b.OpenEleme(context.Background()); err != nil {
 		t.Fatalf("reopening failed: %v", err)
 	}
-	if tracker := app.pollTracker(context.Background(), false, &prefocused); tracker.PageKind != "home" {
+	if tracker := app.pollTracker(context.Background(), false, &focus); tracker.PageKind != "home" {
 		t.Errorf("after reopening: %+v", tracker)
 	}
 }
@@ -549,6 +558,10 @@ func TestDashboardShowsLostConnection(t *testing.T) {
 	emit(&Tracker{PageKind: "order_detail", Order: ParseOrderProgress("第三方骑士正在送货\n距你\n2.5km", ""), UpdatedAt: nowRFC3339(), SavedAddress: saved})
 	if got := text("metrics"); !strings.Contains(got, "2.5km") {
 		t.Errorf("distance is not shown: %q", got)
+	}
+	emit(&Tracker{PageKind: "order_detail", Order: order, AlertProblem: alertProblem, UpdatedAt: nowRFC3339(), SavedAddress: saved})
+	if got := text("statusSubtitle") + text("islandMeta"); strings.Count(got, "通知发不出去") != 2 {
+		t.Errorf("failed notifications are not shown: %q", got)
 	}
 	emit(&Tracker{PageKind: "order_detail", Order: order, Stale: true, UpdatedAt: nowRFC3339(), SavedAddress: saved})
 	if got := text("updatedText"); !strings.HasPrefix(got, "刷新失败") {

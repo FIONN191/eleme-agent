@@ -17,6 +17,7 @@ const (
 	defaultRefreshEvery     = 20 * time.Second
 	defaultRefreshEverySlow = 60 * time.Second
 	defaultRefreshIdle      = 30 * time.Second
+	defaultRefreshHeld      = 2 * time.Minute
 	refreshSettleTimeout    = 8 * time.Second
 )
 
@@ -56,6 +57,10 @@ func (s *rawPageState) idle() time.Duration {
 	return time.Duration(s.IdleMS * float64(time.Millisecond))
 }
 
+func (s *rawPageState) held() time.Duration {
+	return time.Duration(s.HeldMS * float64(time.Millisecond))
+}
+
 // isBrowserErrorPage is true for Chrome's own "no internet" page.
 func isBrowserErrorPage(url string) bool { return strings.HasPrefix(url, "chrome-error:") }
 
@@ -67,14 +72,20 @@ func (b *BrowserManager) refreshDue(state *rawPageState, tracker *Tracker) bool 
 		return false
 	}
 	// Never pull the page away from somebody who is typing, paying or tapping.
-	if state.Busy || state.idle() < b.refreshIdle {
+	if state.idle() < b.refreshIdle {
+		return false
+	}
+	order := tracker.Order
+	settled := order != nil && (order.finished() || order.StatusKey == "pending_payment")
+	// A map or field that merely kept the focus must not freeze an order that is
+	// on its way. Nothing is known about what happens inside an embedded frame,
+	// so an unpaid order, where it may be the cashier, is never touched.
+	if state.Busy && (order == nil || settled || min(state.held(), state.idle()) < b.refreshHeld) {
 		return false
 	}
 	every := b.refreshEvery
-	if order := tracker.Order; order != nil {
-		if order.finished() || order.StatusKey == "pending_payment" {
-			every = b.refreshEverySlow
-		}
+	if settled {
+		every = b.refreshEverySlow
 	}
 	return state.age() >= every
 }

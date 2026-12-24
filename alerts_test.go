@@ -139,6 +139,98 @@ func TestDashboardNotificationCommitsQuietOrderSwitch(t *testing.T) {
 	}
 }
 
+func TestLostSightIsReportedOncePerGap(t *testing.T) {
+	stale := reading("delivering", 4, 2500, "A")
+	stale.Stale = true
+	good := reading("delivering", 4, 2500, "A")
+	gaps := map[string]*Tracker{
+		"browser closed":   {PageKind: "error", Error: "x"},
+		"login expired":    {PageKind: "login", LoginRequired: true},
+		"other page":       {PageKind: "restaurant"},
+		"unknown status":   {PageKind: "order_detail"},
+		"reloads fail":     stale,
+		"some older order": reading("delivered", 5, 0, "OLD"),
+	}
+	start := time.Now()
+	for name, gap := range gaps {
+		var watch orderWatch
+		var sight sightWatch
+		at := func(seconds int, tracker *Tracker) bool {
+			watch.step(tracker, 500)
+			return sight.step(watch.active, tracker, start.Add(time.Duration(seconds)*time.Second))
+		}
+		if at(0, gap) || at(600, gap) {
+			t.Errorf("%s: reported although no order was being followed", name)
+		}
+		at(700, good)
+		if at(705, gap) || at(760, gap) {
+			t.Errorf("%s: a short gap was reported", name)
+		}
+		if !at(766, gap) || at(900, gap) {
+			t.Errorf("%s: want exactly one report per gap", name)
+		}
+		at(905, good)
+		if at(910, gap) || !at(975, gap) {
+			t.Errorf("%s: the next gap was not reported", name)
+		}
+		if _, body := blindText(gap); body == "" || strings.Contains(body, "x。") {
+			t.Errorf("%s: body = %q", name, body)
+		}
+	}
+
+	// Leaving the order page to pay is not a gap, and neither is a finished order.
+	for _, last := range []*Tracker{reading("pending_payment", 0, 0, "A"), reading("delivered", 5, 0, "A")} {
+		var watch orderWatch
+		var sight sightWatch
+		for i, tracker := range []*Tracker{reading("submitted", 0, 0, "A"), last, {PageKind: "payment"}, {PageKind: "payment"}} {
+			watch.step(tracker, 500)
+			if sight.step(watch.active, tracker, start.Add(time.Duration(i)*time.Hour)) {
+				t.Errorf("after %s: leaving the page was reported", last.Order.StatusKey)
+			}
+		}
+	}
+}
+
+func TestLostSightNotification(t *testing.T) {
+	prefs := NewPreferencesStore(filepath.Join(t.TempDir(), "preferences.json"))
+	app := &App{browser: &BrowserManager{prefs: prefs}, alertM: 500}
+	var sent []string
+	broken := false
+	app.notify = func(title, _ string) error {
+		if broken {
+			return errors.New("notification service unavailable")
+		}
+		sent = append(sent, title)
+		return nil
+	}
+	lost := func() *Tracker { return &Tracker{PageKind: "error", Error: "x"} }
+	app.alert(reading("delivering", 4, 2500, "A"))
+	app.alert(lost())
+	app.sight.since = app.sight.since.Add(-blindPatience)
+	app.alert(lost())
+	app.alert(lost())
+	app.alert(reading("delivering", 4, 400, "A"))
+	if strings.Join(sent, "|") != "暂时看不到骑手进度|骑手快到了" {
+		t.Fatalf("notifications = %q", sent)
+	}
+
+	// A report that could not be sent shows on screen, and is dropped once the
+	// order is back.
+	broken = true
+	app.alert(lost())
+	app.sight.since = app.sight.since.Add(-blindPatience)
+	failed := lost()
+	app.alert(failed)
+	if failed.AlertProblem == "" {
+		t.Error("the failed notification is not shown")
+	}
+	broken = false
+	app.alert(reading("delivering", 4, 300, "A"))
+	if len(sent) != 2 {
+		t.Errorf("an outdated report was sent: %q", sent)
+	}
+}
+
 // The list and the map bubble are built like the real pages: the head of a card
 // leads to the restaurant, and the bubble sits in a container without a size.
 func orderCard(name, status, item, headTo, bodyTo string) string {
@@ -236,6 +328,77 @@ func TestWaitUntilRiderIsNear(t *testing.T) {
 	}
 	if reason, _, err = b.WaitForOrder(ctx, 0, time.Second, waitEvery, nil); err != nil || reason != eventTimeout {
 		t.Errorf("timeout: %q err=%v", reason, err)
+	}
+}
+
+// Going back to the order list used to end the distance alert without a word.
+func TestDistanceAlertSurvivesTheOrderList(t *testing.T) {
+	t.Parallel()
+	site, b := startWaiting(t)
+	ctx := context.Background()
+	const list, detail = "/order-list/index", "/order-detail/index"
+	site.set(list, orderCard("示例汉堡", "骑手正在送货", "套餐", site.url("/index/index"), site.url(detail)))
+	site.set(detail, orderDetail("骑手正在送货", "2.5km"))
+	var sent []string
+	app := &App{browser: b, alertM: 500, notify: func(title, _ string) error { sent = append(sent, title); return nil }}
+	var focus orderFocus
+	poll := func() *Tracker {
+		tracker := app.pollTracker(ctx, false, &focus)
+		app.alert(tracker)
+		return tracker
+	}
+	b.mustOpen(t, site.url(list))
+	if first := poll(); first.PageKind != "order_detail" || first.Order == nil || first.Order.DistanceM != 2500 {
+		t.Fatalf("the order was not opened: %+v", first)
+	}
+
+	// Somebody who just went back to the list is left alone for a while.
+	b.refreshIdle = 2 * time.Second
+	if err := b.OpenOrders(ctx); err != nil {
+		t.Fatal(err)
+	}
+	site.set(detail, orderDetail("骑手正在送货", "400m"))
+	if still := poll(); still.PageKind != "orders" {
+		t.Errorf("the list was taken away at once: %+v", still)
+	}
+	for deadline := time.Now().Add(20 * time.Second); len(sent) == 0 && time.Now().Before(deadline); time.Sleep(waitEvery) {
+		poll()
+	}
+	if len(sent) != 1 || sent[0] != "骑手快到了" {
+		t.Errorf("notifications = %q", sent)
+	}
+	if opened, err := b.FocusActiveOrder(ctx); err != nil || !opened {
+		t.Errorf("an order that is already open: opened=%v err=%v", opened, err)
+	}
+}
+
+// A map that keeps the focus used to stop the page from ever being reloaded.
+func TestFocusedFrameDoesNotFreezeTracking(t *testing.T) {
+	t.Parallel()
+	site, b := startWaiting(t)
+	ctx := context.Background()
+	const detail, frame = "/order-detail/index", `<iframe srcdoc="<button>map</button>"></iframe>`
+	for _, tc := range []struct {
+		status string
+		held   time.Duration
+		want   int
+	}{{"骑手正在送货", time.Second, 400}, {"骑手正在送货", time.Hour, 2500}, {"待支付", time.Second, 2500}} {
+		b.refreshHeld = tc.held
+		site.set(detail, orderDetail(tc.status, "2.5km")+frame)
+		b.mustOpen(t, site.url(detail))
+		b.eval(t, "(document.querySelector('iframe').focus(),1)")
+		site.set(detail, orderDetail(tc.status, "400m")+frame)
+		metres := 0
+		for deadline := time.Now().Add(4 * time.Second); metres != 400 && time.Now().Before(deadline); time.Sleep(waitEvery) {
+			tracker, err := b.LiveTracker(ctx)
+			if err != nil || tracker.Order == nil {
+				t.Fatalf("%s: %+v err=%v", tc.status, tracker, err)
+			}
+			metres = tracker.Order.DistanceM
+		}
+		if metres != tc.want {
+			t.Errorf("%s, focus tolerated for %s: %d m, want %d", tc.status, tc.held, metres, tc.want)
+		}
 	}
 }
 

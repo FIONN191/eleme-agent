@@ -42,6 +42,9 @@ type targetInfo struct {
 	// A click bubbles up to them, so a harmless label inside a submit bar still
 	// submits.
 	Around []string `json:"around"`
+	// Dialog holds the text of the dialog or panel the control belongs to, which
+	// is where a bare "确定" says what it agrees to.
+	Dialog string `json:"dialog"`
 	// Control is true for elements that are buttons or links in their own right.
 	Control bool `json:"control"`
 	// SubmitVisible is true when a submit-order or pay button is on the page.
@@ -52,6 +55,8 @@ type targetInfo struct {
 }
 
 const submitLabelPattern = `(提交订单|提交并支付|确认提交|确认下单|立即下单|一键下单|极速下单|确认支付|确认付款|立即支付|立即付款|去支付|去付款|继续支付|继续付款|极速支付|免密支付|微信支付|支付宝支付|同意.{0,8}(支付|付款)|^(提交|支付|付款)$)`
+
+const riskyActions = `(取消.{0,6}订单|退款|退单|售后|清空|删除|开通|续费|扣款|代扣|打赏|退出登录|注销|解绑|支付|付款|下单|购买)`
 
 var (
 	refRE = regexpCompile(`^e[1-9][0-9]{0,3}$`)
@@ -64,20 +69,34 @@ var (
 	// bareAddressMutationRE blocks edit/delete/add controls on the official
 	// address list page.
 	bareAddressMutationRE = regexpCompile(`^(删除|编辑|修改|新增)$`)
+	// spendLabelRE matches short labels that buy or sign up for something, or ask
+	// for the money back. Longer ones are mostly banners and restaurant cards.
+	spendLabelRE = regexpCompile(`(立即|确认|确定|马上|一键|极速|同意并|并)(开通|购买|续费|买单|结账|结帐|退款)|(去|我要)(买单|结账|结帐)|(我要|仅|极速)退款|^(买单|结账|结帐|开通|续费)$|确认收餐|确认取餐`)
+
+	// Tracking an order only needs to look at it. On order pages a short label
+	// that changes the order, or answers a question about it, is left to the
+	// human; the names of tabs and states are not such labels.
+	orderChangeRE = regexpCompile(`取消|退款|退单|退货|售后|撤销|不要了|确认收|删除`)
+	harmlessOrder = strings.NewReplacer("已取消", "", "已退款", "", "退款/售后", "", "退款·售后", "", "退款售后", "")
+	// confirmRE matches buttons that only say yes, and riskyQuestionRE what they
+	// must not say yes to on any page.
+	confirmRE       = regexpCompile(`^(确定|确认|是|是的|好|好的|同意|继续|仍要继续|确定继续|确认继续|ok|yes)(了|吧)?$`)
+	riskyQuestionRE = regexpCompile(`(是否|确认|确定|同意|要不要|想要|将|继续).{0,8}` + riskyActions + `|` + riskyActions + `.{0,12}(吗|[?？])|确认收货|自动扣款|免密(支付)?(协议|服务)`)
+
 	// payWordRE applies to short labels, after removing the harmless phrases.
 	payWordRE       = regexpCompile(`支付|付款`)
 	harmlessPayText = strings.NewReplacer("待支付", "", "待付款", "", "等待支付", "", "等待付款", "", "未支付", "", "支付宝红包", "", "微信红包", "", "支持支付宝", "", "支持微信", "", "在线支付", "")
 
 	// submitNearbyRE is used on enclosing blocks, where a mention of a payment
 	// method is normal but a submit or pay button is not.
-	submitNearbyRE = regexpCompile(`提交订单|提交并支付|确认提交|(立即|确认|一键|极速|马上)下单|(立即|确认|去|继续|重新|极速|免密|完成)(支付|付款)|(支付|付款)[¥￥]\d|[¥￥]\d+(\.\d+)?(元)?(支付|付款)|开通.{0,8}(免密|快捷支付|自动扣款|会员|吃货卡)|同意.{0,16}(扣款|支付|付款)`)
+	submitNearbyRE = regexpCompile(`提交订单|提交并支付|确认提交|(立即|确认|一键|极速|马上)下单|(立即|确认|去|继续|重新|极速|免密|完成)(支付|付款)|(支付|付款)[¥￥]\d|[¥￥]\d+(\.\d+)?(元)?(支付|付款)|开通.{0,8}(免密|快捷支付|自动扣款|会员|吃货卡)|同意.{0,16}(扣款|支付|付款)|(去|确认|立即|马上)(买单|结账|结帐)`)
 	// submitClassRE recognises unlabelled icon buttons by their class name.
 	submitClassRE = regexpCompile(`submit|(^|[^a-z])pay|pay(btn|button|ment)|(btn|button)pay|cashier|place-?_?order`)
 
 	// On a page that can place an order only these controls may be clicked.
 	safeCheckoutRE     = regexpCompile(`备注|口味|忌口|餐具|红包|优惠|代金券|抵用券|送达时间|配送时间|预约|尽快送达|立即送出|地址|发票|号码保护|无接触|放门口|展开|收起|查看更多|选规格|加入购物车|去结算|去凑单|购物车|搜索|^(返回|关闭|取消|完成|\+|-|不需要|需要|今天|明天)$|^\d{1,2}[:：]\d{2}`)
 	safeCheckoutIconRE = regexpCompile(`plus|(^|[^a-z])add|minus|reduce|stepper|increase|decrease|close|back|search`)
-	unsafeCheckoutRE   = regexpCompile(`开通|会员|续费|购买|免密|代扣|扣款|分期|花呗|白条|同意|协议|支付|付款|提交|下单|删除|新增|编辑|登录`)
+	unsafeCheckoutRE   = regexpCompile(`开通|会员|续费|购买|免密|代扣|扣款|分期|花呗|白条|同意|协议|支付|付款|提交|下单|买单|结账|结帐|删除|新增|编辑|登录`)
 
 	sensitiveFieldRE = regexpCompile(`密码|验证码|校验码|动态码|短信码|银行卡|信用卡|储蓄卡|卡号|cvv|cvc|身份证|证件号|支付信息|安全码|有效期|手机号|手机号码|联系电话|登录账号`)
 	sensitiveAttrRE  = regexpCompile(`passw(or)?d|passcode|\bpwd\b|paypwd|captcha|(sms|verify|verification|check|auth)[-_]?code|\botp\b|one-time-code|cc-(number|csc|exp|name)|(card|bank)[-_]?(no|num|number)|id[-_]?card|cvv|cvc|tel-national|\b(mobile|phone|username)\b`)
@@ -116,7 +135,23 @@ func isGuardedLabel(label string) bool {
 	if financeGuardRE.MatchString(compact) || bareSubmitRE.MatchString(compact) {
 		return true
 	}
-	return utf8.RuneCountInString(compact) <= 36 && payWordRE.MatchString(harmlessPayText.Replace(compact))
+	length := utf8.RuneCountInString(compact)
+	return length <= 14 && spendLabelRE.MatchString(compact) ||
+		length <= 36 && payWordRE.MatchString(harmlessPayText.Replace(compact))
+}
+
+// isOrderChange reports whether a control on an order page would change the
+// order, or might confirm such a change.
+func isOrderChange(label string) bool {
+	compact := compactText(label)
+	return confirmRE.MatchString(compact) ||
+		utf8.RuneCountInString(compact) <= 12 && orderChangeRE.MatchString(harmlessOrder.Replace(compact))
+}
+
+// confirmsRisk reports whether a control says yes to spending money or to
+// undoing something, judging by the dialog around it.
+func confirmsRisk(label, dialog string) bool {
+	return confirmRE.MatchString(compactText(label)) && riskyQuestionRE.MatchString(harmlessPayText.Replace(compactText(dialog)))
 }
 
 // checkInteractiveURL restricts automated clicks and typing to non-auth,
@@ -149,14 +184,18 @@ func (b *BrowserManager) checkInteractiveURL(rawURL string) error {
 // guardClick refuses clicks that could spend money, or whose effect cannot be
 // predicted because something else is in the way.
 func guardClick(pageKind string, info *targetInfo) error {
-	refuse := &ActionError{Code: "human_confirmation_required", Message: "为了资金安全，程序不会代点提交订单、支付、取消/退款、打赏或联系等敏感按钮。请用户亲自核对订单并在可见浏览器中完成这一步。"}
+	refuse := &ActionError{Code: "human_confirmation_required", Message: "为了资金安全，程序不会代点提交订单、支付、取消/退款、打赏或联系等敏感按钮，也不会代为确认这类弹窗。请用户亲自核对订单并在可见浏览器中完成这一步。"}
 	if pageKind == "payment" {
 		return refuse
 	}
 
+	orderPage := pageKind == "orders" || pageKind == "order_detail"
 	label := strings.Join([]string{info.Label, info.Aria, info.Title}, " ")
 	for _, text := range []string{info.Label, info.Aria, info.Title, label, info.HitLabel} {
 		if isGuardedLabel(text) {
+			return refuse
+		}
+		if orderPage && isOrderChange(text) || confirmsRisk(text, info.Dialog) {
 			return refuse
 		}
 		if pageKind == "addresses" && bareAddressMutationRE.MatchString(compactText(text)) {
@@ -176,8 +215,7 @@ func guardClick(pageKind string, info *targetInfo) error {
 
 	// Order pages show "去支付" next to unrelated orders; the block check below
 	// covers them without restricting the whole page.
-	restricted := pageKind == "checkout" ||
-		(info.SubmitVisible && pageKind != "orders" && pageKind != "order_detail")
+	restricted := pageKind == "checkout" || (info.SubmitVisible && !orderPage)
 	if restricted || !info.Control {
 		for _, text := range info.Around {
 			if submitNearbyRE.MatchString(compactText(text)) {
@@ -245,6 +283,14 @@ const targetInfoJS = `
     }
   });
 
+  var dialog='';
+  for(var p=elemeParent(el);p && p!==document.body && p!==document.documentElement;p=elemeParent(p)){
+    if(p.getBoundingClientRect && p.getBoundingClientRect().height>innerHeight+1) break;
+    var said=elemeSquash(elemeTextOf(p));
+    if(said.length>600){ if(dialog.length<60) dialog=said.slice(0,600); break; }
+    if(said.length>dialog.length) dialog=said;
+  }
+
   var submitRE=new RegExp(SUBMIT), submitVisible=false, all=[];
   elemeAll(document,all);
   for(var i=0;i<all.length && !submitVisible;i++){
@@ -282,7 +328,7 @@ const targetInfoJS = `
     disabled:!!el.disabled || el.getAttribute('aria-disabled')==='true' || !!(cs && cs.pointerEvents==='none'),
     x:x, y:y, width:r.width, height:r.height,
     hit:where, hitLabel:hitWords.slice(0,2000), hitClass:hit ? elemeAttr(hit,'class') : '',
-    around:around, control:/^(BUTTON|A|INPUT|TEXTAREA|SELECT|.+-(BUTTON|BTN))$/i.test(el.tagName) || /^(button|link|tab|menuitem|option|radio|switch)$/.test(elemeAttr(el,'role')),
+    around:around, dialog:dialog, control:/^(BUTTON|A|INPUT|TEXTAREA|SELECT|.+-(BUTTON|BTN))$/i.test(el.tagName) || /^(button|link|tab|menuitem|option|radio|switch)$/.test(elemeAttr(el,'role')),
     submitVisible:submitVisible, fieldText:fieldText.join(' '), fieldAttrs:fieldAttrs.join(' ')
   });
 `

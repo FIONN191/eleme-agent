@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/wailsapp/wails/v2/pkg/options"
@@ -50,9 +51,11 @@ type App struct {
 	monitorEvery  int
 	monitorActive bool
 	monitorNote   string
+	reopenOrder   atomic.Bool // the user asked for the order page, so open the order at once
 
 	alertMu    sync.Mutex
 	watch      orderWatch
+	sight      sightWatch
 	alertM     int
 	pending    *pendingNotification
 	notifyInit sync.Once
@@ -60,9 +63,14 @@ type App struct {
 	notify     func(title, body string) error
 }
 
+// alertProblem is shown on the dashboard and the island, because the failed
+// notification itself cannot say so.
+const alertProblem = "Windows 系统通知发不出去，请留意这里的进度。"
+
 type pendingNotification struct {
 	title string
 	body  string
+	blind bool // about a gap in the tracking, and pointless once that is over
 }
 
 func NewApp() *App {
@@ -322,6 +330,7 @@ func (a *App) OpenOrders() (*Tracker, error) {
 	if err := a.browser.OpenOrders(a.ctx); err != nil {
 		return nil, err
 	}
+	a.reopenOrder.Store(true)
 	return a.browser.Tracker(a.ctx)
 }
 
@@ -364,26 +373,36 @@ func (a *App) SetAlertDistance(metres int) error {
 func (a *App) alert(tracker *Tracker) {
 	a.alertMu.Lock()
 	defer a.alertMu.Unlock()
+	if a.notifyErr != nil {
+		tracker.AlertProblem = alertProblem
+	}
+	if a.pending != nil && a.pending.blind && tracker.Order != nil && !tracker.Stale {
+		a.pending = nil
+	}
 	if a.pending != nil {
 		if err := a.notify(a.pending.title, a.pending.body); err != nil {
-			tracker.Notice = "系统通知没有发出：" + err.Error()
+			tracker.AlertProblem = alertProblem
 			return
 		}
 		a.pending = nil
 	}
 	event, next := a.watch.preview(tracker, a.alertM)
-	if event == "" {
-		a.watch = next
-		return
-	}
-	title, body := alertText(event, tracker.Order)
-	if err := a.notify(title, body); err != nil {
-		a.pending = &pendingNotification{title: title, body: body}
-		a.watch = next
-		tracker.Notice = "系统通知没有发出：" + err.Error()
-		return
-	}
 	a.watch = next
+	blind := a.sight.step(next.active, tracker, time.Now())
+	var news pendingNotification
+	switch {
+	case event != "":
+		news.title, news.body = alertText(event, tracker.Order)
+	case blind:
+		news.title, news.body = blindText(tracker)
+		news.blind = true
+	default:
+		return
+	}
+	if err := a.notify(news.title, news.body); err != nil {
+		a.pending = &news
+		tracker.AlertProblem = alertProblem
+	}
 }
 
 func (a *App) systemNotification(title, body string) error {
@@ -410,6 +429,10 @@ func (a *App) StartMonitoring(intervalSeconds int) string {
 	if intervalSeconds > 300 {
 		intervalSeconds = 300
 	}
+
+	a.alertMu.Lock()
+	a.sight = sightWatch{} // time spent paused is not a gap
+	a.alertMu.Unlock()
 
 	a.notifyInit.Do(func() { a.notifyErr = runtime.InitializeNotifications(a.ctx) })
 
@@ -440,9 +463,13 @@ func (a *App) StartMonitoring(intervalSeconds int) string {
 		defer ticker.Stop()
 		// Pressing the button may open the browser. After that a missing window
 		// means the user closed it, so it is reported and not reopened.
-		launch, prefocused := true, false
+		launch := true
+		var focus orderFocus
 		for {
-			tracker := a.pollTracker(ctx, launch, &prefocused)
+			if a.reopenOrder.Swap(false) {
+				focus = orderFocus{}
+			}
+			tracker := a.pollTracker(ctx, launch, &focus)
 			launch = false
 			if ctx.Err() == nil {
 				a.alert(tracker)
@@ -461,20 +488,10 @@ func (a *App) StartMonitoring(intervalSeconds int) string {
 
 // pollTracker takes one reading for the dashboard. Failures are returned as a
 // tracker too, so the dashboard can show them.
-func (a *App) pollTracker(ctx context.Context, launch bool, prefocused *bool) *Tracker {
+func (a *App) pollTracker(ctx context.Context, launch bool, focus *orderFocus) *Tracker {
 	err := a.browser.attach(ctx, launch)
-	if err == nil && !*prefocused {
-		current, readErr := a.browser.TrackerExisting(ctx)
-		if readErr != nil && (ctx.Err() != nil || isTerminalTrackerErr(readErr)) {
-			err = readErr
-		} else if readErr == nil && current.PageKind == "orders" {
-			opened, focusErr := a.browser.FocusActiveOrderExisting(ctx)
-			if focusErr != nil && (ctx.Err() != nil || isTerminalTrackerErr(focusErr)) {
-				err = focusErr
-			} else if opened {
-				*prefocused = true
-			}
-		}
+	if err == nil {
+		err = a.browser.keepOrderOpen(ctx, focus)
 	}
 	var tracker *Tracker
 	if err == nil {

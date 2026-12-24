@@ -66,6 +66,7 @@ description: Use when the user asks in Chinese or English to order takeout on El
 `eleme_click_element` 对以下按钮返回 `human_confirmation_required`：提交订单、提交并支付、立即支付、确认支付、去支付、立即/确认付款、立即/确认下单、确认收货、开通免密/自动扣款/会员/吃货卡、同意扣款、打赏、取消订单、催单、确认送达、申请退款/售后、删除订单、清空购物车、退出登录、注销、登录/授权登录、发/取验证码、联系商家/骑手、拨打、新增/编辑/删除收货地址、提交评价/投诉等；页面离开饿了么官方域名或进入支付/收银台页时，所有点击和输入都会被拒绝。
 
 - 在能提交订单的页面（结算页，或页面上有提交/支付按钮）只允许点备注、餐具、优惠、地址、送达时间、返回等明确安全的控件；其他控件同样返回 `human_confirmation_required`，包括「确定」这类含义不明的按钮。
+- 订单列表和订单详情页上，「确定」「好的」「取消」「退款」这类会改变订单、或替用户确认弹窗的按钮一律拒绝；其他页面上，弹窗内容涉及付款、开通、续费、退款、清空、删除时，它的「确定 / 同意 / 继续」也会拒绝。把弹窗内容告诉用户，由用户自己点。
 - 遇到拒绝立即停止这一步，告诉用户需要其亲自在独立浏览器核对并完成。
 - **不得**换另一个 ref、模拟键盘/脚本、调用页面 API 或绕道来达到被拦截的效果。
 - 不代填密码、验证码、银行卡、CVV、身份证、支付密码等；工具也会拒绝 `sensitive_input_blocked`。
@@ -78,13 +79,13 @@ description: Use when the user asks in Chinese or English to order takeout on El
 1. 调用 `eleme_open_orders`。若 `page_kind` 是 `login`，同上请用户手动登录。若已打开订单详情可跳过导航，直接读。
 2. 调用 `eleme_track_order`。
    - `order` 为空：看 `notice`。可能在列表无进行中订单，或页面仍在加载；稍后重读或观察页面。
-   - 在订单列表且 `notice` 提示列表视图：调用 `eleme_open_active_order`，再 `eleme_track_order` 获取详情。返回 `opened:false` 表示没有进行中订单，不编造进度。
+   - 在订单列表且 `notice` 提示列表视图：调用 `eleme_open_active_order`，再 `eleme_track_order` 获取详情。返回 `opened:false` 表示没有进行中订单，不编造进度；进行中订单的详情已经打开时也返回 `opened:true`。
 3. 向用户汇报时用自然语言，不要倾倒原始 JSON。例：
    - 「骑手已接单，正在前往商家，预计 18:45 送达，页面显示距你约 1.2km。」
    - 「商家正在备餐，页面暂时没显示骑手姓名和预计时间，我继续盯。」
 4. **先分清用户要什么，尽量少占上下文：**
    - 「送到了告诉我」「离我 1 公里时提醒我」：调一次 `eleme_wait_until`（需要距离时传 `within_meters`，如 `1000`），中途不要再轮询。`max_wait_seconds` 要小于你的客户端的工具超时。`reason` 为 `timeout` 时再调一次；`no_order` 时重新打开订单；`within_distance` 后若还要等送达，再调一次且不传 `within_meters`。
-   - 用户要桌面系统通知时，调用 `eleme_set_alert_distance`，例如 `{"within_meters":500}`。说明桌面看板和实时追踪需要保持开启，通知由本机桌面程序发出。
+   - 用户要桌面系统通知时，调用 `eleme_set_alert_distance`，例如 `{"within_meters":500}`。说明桌面看板和实时追踪需要保持开启，通知由本机桌面程序发出。订单进行中若读不到进度超过约 1 分钟，桌面程序也会提醒用户一次；所以有订单在配送时，尽量不要用同一个浏览器去逛别的店，确实需要时先告诉用户追踪会暂停，结束后用 `eleme_open_orders` 回到订单。
    - 也可以告诉用户：桌面看板开启实时追踪后会自己弹系统通知，完全不需要你等待。
    - 只有用户要听每一步进展时，才用下面的 `eleme_wait_for_update`。
 5. 用户想听每一步进展时，用上一步得到的 `fingerprint` 作为 `previous_fingerprint` 调 `eleme_wait_for_update`，可设 `timeout_seconds` 25～55、`interval_seconds` 3～10。若 `changed:false`，说明这段时间页面没有变化，可简短告知仍在等待并再次长轮询；若 `changed:true`，用新 `tracker.fingerprint` 继续。

@@ -83,6 +83,7 @@ export namespace main {
 	    stale?: boolean;
 	    fingerprint: string;
 	    error?: string;
+	    alert_problem?: string;
 	    saved_address?: SavedAddress;
 	
 	    static createFrom(source: any = {}) {
@@ -105,6 +106,7 @@ export namespace main {
 	        this.stale = source["stale"];
 	        this.fingerprint = source["fingerprint"];
 	        this.error = source["error"];
+	        this.alert_problem = source["alert_problem"];
 	        this.saved_address = this.convertValues(source["saved_address"], SavedAddress);
 	    }
 	

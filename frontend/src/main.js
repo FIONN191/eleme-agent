@@ -566,6 +566,7 @@ function renderTracker() {
     else if (order.stage === 2) subtitle = '骑手已接单，正在赶往商家取餐。';
     else if (order.stage === 3) subtitle = '骑手已取到餐品，马上就要出发配送。';
     else subtitle = '餐品正在路上。页面有新的配送进展时会自动刷新。';
+    if (tracker.alert_problem) subtitle = tracker.alert_problem;
   } else if (mode === 'login') {
     title = '请先在浏览器中登录';
     subtitle = tracker.notice || '在弹出的独立浏览器窗口里手动完成登录，然后点击“打开订单”。';
@@ -698,6 +699,7 @@ function renderIsland() {
     if (order.eta) metaParts.push(order.eta);
     else if (eta.value && eta.value !== '更新中') metaParts.push(eta.value);
     meta = metaParts.join(' · ') || order.stage_label || '实时同步中';
+    if (tracker.alert_problem) meta = '系统通知发不出去，请留意这里';
     if (order.distance) {
       heroMetric = String(order.distance).replace(/^距(?:离)?[你您]?\s*/, '').trim();
     } else if (delivered) {
