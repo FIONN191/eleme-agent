@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "eleme-agent": {
+      "command": "C:\\path\\to\\eleme-agent.exe",
+      "args": ["--mcp"]
+    }
+  }
+}

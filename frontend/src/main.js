@@ -1,0 +1,682 @@
+import {
+  GetAlertDistance,
+  GetMCPCommand,
+  GetSavedAddress,
+  GetTracker,
+  OpenEleme,
+  OpenOrders,
+  SetAlertDistance,
+  StartMonitoring,
+  StopMonitoring,
+} from '../wailsjs/go/main/App';
+import {EventsOn} from '../wailsjs/runtime/runtime';
+import './app.css';
+
+const native = Boolean(window.go?.main?.App);
+const ALERTS = [[0, '仅送达'], [1000, '1 公里内'], [500, '500 米内']];
+const STAGES = ['已下单', '商家接单', '骑手接单', '已取餐', '配送中', '已送达'];
+
+const ICONS = {
+  clock: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5v5l3 1.8"/></svg>',
+  rider: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 17.5a7 7 0 0 1 14 0"/><circle cx="12" cy="8" r="3.4"/><path d="M3.5 19.5h17"/></svg>',
+  pin: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s6.5-5.5 6.5-11a6.5 6.5 0 1 0-13 0C5.5 15.5 12 21 12 21z"/><circle cx="12" cy="10" r="2.2"/></svg>',
+  bowl: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 12h17a8.5 8.5 0 0 1-17 0z"/><path d="M8 8.5c0-1.6 1.4-2 1.4-3.5M12 8.5c0-1.6 1.4-2 1.4-3.5M16 8.5c0-1.6 1.4-2 1.4-3.5"/></svg>',
+  external: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4l-8.5 8.5"/><path d="M10 6H5a1 1 0 0 0-1 1v12a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-5"/></svg>',
+  receipt: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3.5h12v17l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6M9 16h3"/></svg>',
+  arrow: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M14 7l5 5-5 5"/></svg>',
+  play: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l10-6.5z" fill="currentColor" stroke="none"/></svg>',
+  pause: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14M16 5v14"/></svg>',
+  copy: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="11" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h2"/></svg>',
+  check: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.2 4.2L19 7"/></svg>',
+  shield: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v5.5c0 4.4-2.9 7.7-7 9.5-4.1-1.8-7-5.1-7-9.5V6z"/><path d="M9 12l2.2 2.2L15.5 10"/></svg>',
+  eye: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6z"/><circle cx="12" cy="12" r="2.6"/></svg>',
+  hand: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 11V6.5a1.5 1.5 0 0 1 3 0V10M11 10V5a1.5 1.5 0 0 1 3 0v5M14 10V6.5a1.5 1.5 0 0 1 3 0V14c0 3.8-2.8 6.5-6.2 6.5-2.4 0-4-1.1-5.5-3.5L4 13.2a1.6 1.6 0 0 1 2.7-1.7L8 13"/></svg>',
+  spark: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.8 5.7L19.5 10l-5.7 1.8L12 17.5l-1.8-5.7L4.5 10l5.7-1.3z"/><path d="M18.5 16l.7 2 2 .7-2 .7-.7 2-.7-2-2-.7 2-.7z"/></svg>',
+};
+
+const STAGE_ICONS = [
+  '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3.5h12v17l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6M9 16h3"/></svg>',
+  '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10l1.7-5h12.6L20 10"/><path d="M4 10v1.5a2.5 2.5 0 0 0 2.5 2.5H6V20h12v-6h-.5a2.5 2.5 0 0 0 2.5-2.5V10z"/><path d="M10 20v-5h4v5"/></svg>',
+  '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 17.5a7.5 7.5 0 0 1 15 0"/><circle cx="12" cy="8" r="3.2"/><path d="M3 19.5h18"/></svg>',
+  '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 8h14l1 12H4L5 8z"/><path d="M9 8V6a3 3 0 0 1 6 0v2"/><path d="M9 13l2 2 4-4"/></svg>',
+  '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6.5h11v10.5H3zM14 10h4l3 3.5V17h-7z"/><circle cx="7" cy="18" r="2"/><circle cx="18" cy="18" r="2"/></svg>',
+  '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 11L12 4l8.5 7v9.5h-17z"/><path d="M8 13l3 3 5.5-6"/></svg>',
+];
+
+function demoNow(offsetSeconds = 0) {
+  return new Date(Date.now() - offsetSeconds * 1000).toISOString();
+}
+
+const demoOrder = {
+  status_key: 'rider_assigned',
+  status_label: '骑手已接单',
+  raw_status: '骑手正在前往商家',
+  stage: 2,
+  stage_label: '骑手接单',
+  rider: '陈师傅',
+  eta: '预计 18:45 送达',
+  distance: '距您 1.2km',
+  order_ref: '尾号 8972',
+  highlights: ['骑手正在前往商家', '预计 18:45 送达', '距您 1.2km'],
+};
+
+const demoAddress = {
+  address_id: 'addr_0123456789abcdef',
+  title: '滨江花园',
+  alias: '家',
+  tag: '常用',
+  saved_at: demoNow(),
+};
+
+const demoApi = {
+  async GetMCPCommand() {
+    return '"C:\\path\\to\\eleme-agent.exe" --mcp';
+  },
+  async GetTracker() {
+    return state.tracker;
+  },
+  async GetSavedAddress() {
+    return state.savedAddress;
+  },
+  async OpenEleme() {
+    return {url: 'https://h5.ele.me/minisite/pages/index/index', title: '首页', page_kind: 'home', page_label: '首页', logged_in: true, updated_at: demoNow(), fingerprint: 'demo-home', notice: '演示模式：这是本地界面预览，没有连接真实浏览器。'};
+  },
+  async OpenOrders() {
+    return state.demoTracker;
+  },
+  async StartMonitoring(interval) {
+    return `实时追踪已开启 · 每 ${interval} 秒读取一次`;
+  },
+  async StopMonitoring() {
+    return '已暂停实时追踪';
+  },
+  async GetAlertDistance() {
+    return state.alertDistance;
+  },
+  async SetAlertDistance() {},
+};
+
+const api = native
+  ? {GetAlertDistance, GetMCPCommand, GetSavedAddress, GetTracker, OpenEleme, OpenOrders, SetAlertDistance, StartMonitoring, StopMonitoring}
+  : demoApi;
+
+const state = {
+  tracker: null,
+  demoTracker: null,
+  monitoring: native ? false : true,
+  everMonitored: native ? false : true,
+  interval: 5,
+  alertDistance: 0,
+  history: [],
+  seen: new Set(),
+  mcpCommand: '',
+  copied: false,
+  busy: '',
+  savedAddress: native ? null : demoAddress,
+  monitorNote: native ? '尚未开启' : '实时追踪已开启 · 每 5 秒读取一次',
+};
+
+state.demoTracker = {
+  url: 'https://h5.ele.me/minisite/pages/order-detail/index',
+  title: '订单详情',
+  page_kind: 'order_detail',
+  page_label: '订单详情',
+  logged_in: true,
+  order: demoOrder,
+  updated_at: demoNow(),
+  fingerprint: 'demo-rider-assigned',
+};
+if (!native) state.tracker = state.demoTracker;
+
+const app = document.querySelector('#app');
+app.innerHTML = `
+  <div class="ambient ambient-orange"></div>
+  <div class="ambient ambient-blue"></div>
+  <main class="shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark">${ICONS.bowl}</div>
+        <div class="brand-copy">
+          <div class="brand-line"><h1>饿了么 Agent</h1><span class="version-tag">LOCAL · v0.3.3</span></div>
+          <p>帮你找店、选餐、加购，也替你盯着那顿饭什么时候到。</p>
+        </div>
+      </div>
+      <div class="header-pills">
+        <span class="pill pill-safe">${ICONS.shield}<span>本机运行</span></span>
+        <span class="pill pill-agent"><i class="status-dot"></i><span>MCP 已就绪</span></span>
+      </div>
+    </header>
+
+    <div class="dashboard">
+      <section class="tracking-card" id="trackingCard">
+        <div class="card-glow"></div>
+        <div class="card-head">
+          <div class="kicker"><span class="live-signal"><i></i></span><span class="kicker-text">LIVE TRACKING</span><span class="kicker-divider">/</span><span>送餐进度</span></div>
+          <div class="source-chip">${ICONS.shield}<span>来源：饿了么官方页面</span></div>
+        </div>
+
+        <div class="status-row">
+          <div class="status-copy">
+            <div class="status-meta-row">
+              <span class="status-badge" id="statusBadge">进行中</span>
+              <span class="order-ref" id="orderRef"></span>
+            </div>
+            <h2 id="statusTitle">等待你的下一餐</h2>
+            <p id="statusSubtitle">打开饿了么，Agent 可以帮你找店、选餐、加购；下单后这里会持续刷新送餐进度。</p>
+          </div>
+          <div class="status-emblem" id="statusEmblem">${ICONS.bowl}</div>
+        </div>
+
+        <div class="stepper-wrap">
+          <div class="stepper" id="stepper"></div>
+        </div>
+
+        <div class="metrics" id="metrics"></div>
+
+        <div class="updates-panel">
+          <div class="updates-head">
+            <div class="updates-title"><span class="updates-icon">${ICONS.spark}</span><span>页面动态</span></div>
+            <div class="updates-stamp"><span class="refresh-orb" id="refreshOrb"></span><span id="updatedText">尚未读取页面</span></div>
+          </div>
+          <div class="updates-list" id="updatesList"></div>
+        </div>
+      </section>
+
+      <aside class="side-column">
+        <section class="agent-card">
+          <div class="agent-grid-bg"></div>
+          <div class="agent-head">
+            <div class="agent-label"><span class="agent-mini-icon">${ICONS.spark}</span><span>AGENT CONSOLE</span></div>
+            <span class="agent-ready"><i></i>READY</span>
+          </div>
+          <h3>把点餐交给 Agent</h3>
+          <p>说想吃什么，让 Agent 帮你找店、选餐、加购物车，记住常送地址，再一起盯着外卖到门口。</p>
+          <div class="mcp-box">
+            <div class="mcp-box-head"><span>MCP 启动命令</span><span class="tool-count">18 个工具</span></div>
+            <div class="mcp-command-row">
+              <code id="mcpCommand">eleme-agent.exe --mcp</code>
+              <button class="copy-btn" id="copyBtn" type="button" aria-label="复制 MCP 启动命令">${ICONS.copy}<span id="copyLabel">复制</span></button>
+            </div>
+          </div>
+        </section>
+
+        <section class="control-card">
+          <div class="control-head">
+            <div>
+              <div class="section-kicker">YOUR ASSISTANT</div>
+              <h3>浏览器与追踪</h3>
+            </div>
+            <div class="monitor-state" id="monitorState"><i></i><span id="monitorStateText">未开启</span></div>
+          </div>
+
+          <div class="page-now">
+            <div class="page-icon">${ICONS.eye}</div>
+            <div class="page-copy">
+              <span class="page-caption">当前页面</span>
+              <strong id="pageLabel">尚未连接独立浏览器</strong>
+              <span class="page-url" id="pageUrl">点击“打开饿了么”开始</span>
+            </div>
+            <i class="page-dot" id="pageDot"></i>
+          </div>
+
+          <div class="open-actions">
+            <button class="btn btn-primary" id="openHomeBtn" type="button"><span class="btn-icon">${ICONS.external}</span><span>打开饿了么</span></button>
+            <button class="btn btn-outline" id="openOrdersBtn" type="button"><span class="btn-icon">${ICONS.receipt}</span><span>打开订单</span></button>
+          </div>
+
+          <div class="control-divider"></div>
+
+          <div class="tracking-controls">
+            <div class="interval-row">
+              <span class="interval-label">刷新频率</span>
+              <div class="interval-options" id="intervalOptions" role="group" aria-label="刷新频率">
+                ${[3, 5, 10].map((sec) => `<button type="button" class="interval-chip${sec === 5 ? ' active' : ''}" data-interval="${sec}">${sec} 秒</button>`).join('')}
+              </div>
+            </div>
+            <div class="interval-row" title="开启实时追踪后生效。送达、取消或退款总会通知；也可以在骑手靠近时多通知一次">
+              <span class="interval-label">系统通知</span>
+              <div class="interval-options" id="alertOptions" role="group" aria-label="系统通知">
+                ${ALERTS.map(([metres, label]) => `<button type="button" class="interval-chip" data-alert="${metres}">${label}</button>`).join('')}
+              </div>
+            </div>
+            <button class="btn btn-track" id="monitorBtn" type="button">${ICONS.play}<span>开启实时追踪</span></button>
+            <div class="monitor-note" id="monitorNote">${state.monitorNote}</div>
+            <div class="saved-address" id="savedAddressBox">
+              <span class="saved-address-icon">${ICONS.pin}</span>
+              <div class="saved-address-copy">
+                <span>默认收货地址</span>
+                <strong id="savedAddressLabel">还未记住地址</strong>
+              </div>
+              <span class="saved-address-badge" id="savedAddressBadge">待设置</span>
+            </div>
+          </div>
+        </section>
+      </aside>
+    </div>
+
+    <footer class="trust-bar">
+      <div class="trust-item"><span class="trust-icon">${ICONS.shield}</span><span><strong>只在本机</strong>不读取 Cookie、Token 或支付信息</span></div>
+      <div class="trust-separator"></div>
+      <div class="trust-item"><span class="trust-icon">${ICONS.eye}</span><span><strong>只看官方页面</strong>按渲染文字更新，不调用私有接口</span></div>
+      <div class="trust-separator"></div>
+      <div class="trust-item"><span class="trust-icon">${ICONS.hand}</span><span><strong>关键一步留给你</strong>登录、提交订单、付款由你亲自完成</span></div>
+    </footer>
+  </main>
+`;
+
+const $ = (id) => document.getElementById(id);
+const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (char) => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[char]));
+const clip = (value, max = 60) => Array.from(String(value || '')).length > max ? Array.from(String(value)).slice(0, max).join('') + '…' : String(value || '');
+
+function formatClock(value) {
+  const date = value ? new Date(value) : new Date();
+  if (Number.isNaN(date.getTime())) return '--:--:--';
+  return date.toLocaleTimeString('zh-CN', {hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit'});
+}
+
+function resetHistory() {
+  state.history = [];
+  state.seen = new Set();
+}
+
+function applyTracker(tracker) {
+  if (!tracker) return;
+  if (Object.prototype.hasOwnProperty.call(tracker, 'saved_address')) {
+    state.savedAddress = tracker.saved_address || null;
+  }
+  const prev = state.tracker;
+  const order = tracker.order;
+  if (prev?.order && order) {
+    const changedOrder = prev.order.order_ref && order.order_ref && prev.order.order_ref !== order.order_ref;
+    const newCycle = prev.order.stage >= 5 && order.stage >= 0 && order.stage <= 2;
+    if (changedOrder || newCycle) resetHistory();
+  }
+  if (order && tracker.page_kind !== 'error') {
+    const lines = order.highlights?.length ? order.highlights : [order.raw_status || order.status_label];
+    const stamp = formatClock(tracker.updated_at);
+    [...lines].reverse().forEach((line) => {
+      if (!line || state.seen.has(line)) return;
+      state.seen.add(line);
+      state.history.unshift({text: line, time: stamp, primary: line === (order.raw_status || order.status_label)});
+    });
+    state.history = state.history.slice(0, 8);
+  }
+  state.tracker = tracker;
+  renderAll();
+}
+
+function currentMode(tracker) {
+  if (!tracker) return 'idle';
+  if (tracker.error || tracker.page_kind === 'error') return 'error';
+  if (tracker.page_kind === 'login') return 'login';
+  if (tracker.order) return 'order';
+  return 'idle';
+}
+
+function metricETA(order, mode) {
+  if (mode !== 'order' || !order) return {label: '预计送达', value: '待下单', caption: '下单后显示预计时间', tone: 'orange', icon: 'clock'};
+  if (order.stage >= 5 || order.status_key === 'delivered') return {label: '配送结果', value: '已送达', caption: '这一单已顺利抵达', tone: 'green', icon: 'check'};
+  if (order.stage < 0) return {label: '订单状态', value: order.status_label || '已结束', caption: '以官方页面为准', tone: 'gray', icon: 'receipt'};
+  if (order.status_key === 'pending_payment') return {label: '预计送达', value: '待支付', caption: '支付完成后开始计算', tone: 'orange', icon: 'clock'};
+  const raw = String(order.eta || '');
+  const time = raw.match(/\b(?:[01]?\d|2[0-3]):[0-5]\d\b/);
+  if (time) return {label: '预计送达', value: time[0], caption: raw, tone: 'orange', icon: 'clock'};
+  const mins = raw.match(/(?:约|预计|还有|还需)\s*(\d+)\s*分钟/);
+  if (mins) return {label: '预计还需', value: `${mins[1]} 分钟`, caption: raw, tone: 'orange', icon: 'clock'};
+  if (raw) return {label: '配送提示', value: clip(raw, 14), caption: '页面显示的预计时间', tone: 'orange', icon: 'clock'};
+  return {label: '预计送达', value: '更新中', caption: '等待商家或骑手更新', tone: 'orange', icon: 'clock'};
+}
+
+function metricRider(order, mode) {
+  if (mode !== 'order' || !order) return {label: '配送骑手', value: '待接单', caption: '接单后会显示在这里', tone: 'ink', icon: 'rider', avatar: ''};
+  if (order.rider) return {label: '配送骑手', value: order.rider, caption: '来自官方订单页', tone: 'ink', icon: 'rider', avatar: Array.from(order.rider)[0] || '骑'};
+  if (order.stage >= 5) return {label: '配送骑手', value: '已完成配送', caption: '页面未展示骑手姓名', tone: 'ink', icon: 'rider', avatar: ''};
+  if (order.stage >= 2) return {label: '配送骑手', value: '已接单', caption: '姓名以官方页面为准', tone: 'ink', icon: 'rider', avatar: ''};
+  return {label: '配送骑手', value: '待分配', caption: '商家接单后骑手会接单', tone: 'ink', icon: 'rider', avatar: ''};
+}
+
+function metricThird(order, mode) {
+  if (mode === 'order' && order?.distance) {
+    const value = String(order.distance).replace(/^距(?:离)?[你您]?\s*/, '').replace(/\s+/g, ' ');
+    return {label: '距你还有', value, caption: order.distance, tone: 'blue', icon: 'pin'};
+  }
+  if (mode === 'order' && order?.stage >= 5) return {label: '订单凭证', value: order.order_ref || '已送达', caption: order.order_ref ? '仅显示尾号，保护隐私' : '可在官方订单页查看详情', tone: 'blue', icon: 'receipt'};
+  if (mode === 'order' && order?.order_ref) return {label: '订单', value: order.order_ref, caption: '仅显示尾号，保护隐私', tone: 'blue', icon: 'receipt'};
+  return {label: '实时进度', value: `每 ${state.interval} 秒`, caption: '来自饿了么官方页面', tone: 'blue', icon: 'eye'};
+}
+
+function renderMetrics(order, mode) {
+  const items = [metricETA(order, mode), metricRider(order, mode), metricThird(order, mode)];
+  $('metrics').innerHTML = items.map((item) => `
+    <div class="metric metric-${item.tone}">
+      <div class="metric-icon">${item.avatar ? `<span class="rider-initial">${esc(item.avatar)}</span>` : (ICONS[item.icon] || ICONS.clock)}</div>
+      <div class="metric-copy">
+        <div class="metric-label">${esc(item.label)}</div>
+        <div class="metric-value">${esc(item.value)}</div>
+        <div class="metric-caption">${esc(item.caption)}</div>
+      </div>
+    </div>`).join('');
+}
+
+function renderStepper(order, mode) {
+  const active = mode === 'order' ? order.stage : -1;
+  const delivered = active >= 5;
+  let html = '';
+  STAGES.forEach((label, index) => {
+    let cls = 'future';
+    if (active >= 0) {
+      if (index < active) cls = 'done';
+      else if (index === active) cls = delivered ? 'active delivered' : 'active';
+    }
+    if (active < 0 && index === 0 && (mode === 'idle' || mode === 'login')) cls = 'future first';
+    const inner = cls === 'done' ? ICONS.check : STAGE_ICONS[index];
+    html += `
+      <div class="step ${cls}">
+        <div class="step-node"><span class="step-icon">${inner}</span></div>
+        <div class="step-label">${label}</div>
+      </div>`;
+    if (index < STAGES.length - 1) html += `<div class="step-line ${active > index ? 'filled' : ''}"><i></i></div>`;
+  });
+  $('stepper').innerHTML = html;
+  $('stepper').className = 'stepper' + (active < 0 ? ' is-idle' : '') + (delivered ? ' is-complete' : '');
+}
+
+function renderUpdates(tracker, mode) {
+  const order = tracker?.order;
+  // With an order on screen, show how old the official page's content is rather
+  // than when we last looked at it.
+  const contentTime = order && tracker.page_loaded_at ? tracker.page_loaded_at : tracker?.updated_at;
+  let updated = '尚未读取页面';
+  if (mode === 'error') updated = `连接中断 ${formatClock(tracker.updated_at)}`;
+  else if (tracker?.stale) updated = `刷新失败，内容停在 ${formatClock(contentTime)}`;
+  else if (contentTime) updated = `${order ? '官方页面更新于' : state.monitoring ? '自动刷新' : '最近读取'} ${formatClock(contentTime)}`;
+  $('updatedText').textContent = updated;
+  $('refreshOrb').classList.toggle('spinning', state.monitoring && mode !== 'error' && !tracker?.stale);
+  if (order && state.history.length) {
+    $('updatesList').innerHTML = `<ul class="timeline-list">${state.history.map((item, index) => `
+      <li class="${item.primary ? 'is-primary' : ''}">
+        <span class="timeline-dot"></span>
+        <span class="timeline-text">${esc(item.text)}</span>
+        <time>${esc(item.time)}</time>
+      </li>`).join('')}</ul>`;
+    return;
+  }
+  const placeholder = mode === 'login'
+    ? '登录后打开“订单”，这里会记录页面返回的每一条送餐动态。'
+    : mode === 'error'
+      ? '还没有连上独立浏览器。点击右侧“打开饿了么”即可重新连接。'
+      : '下单后，商家接单、骑手取餐、配送和送达的动态会出现在这里。';
+  $('updatesList').innerHTML = `<div class="updates-empty"><span class="empty-dots"><i></i><i></i><i></i></span><span>${esc(placeholder)}</span></div>`;
+}
+
+function renderTracker() {
+  const tracker = state.tracker;
+  const mode = currentMode(tracker);
+  const order = tracker?.order || null;
+  const card = $('trackingCard');
+  card.className = `tracking-card mode-${mode}` + (order?.stage >= 5 ? ' is-delivered' : '') + (order?.stage < 0 ? ' is-ended' : '');
+
+  let title = '等待你的下一餐';
+  let subtitle = '打开饿了么，Agent 可以帮你找店、选餐、加购；下单后这里会持续刷新送餐进度。';
+  let badge = '待命中';
+  let badgeTone = 'neutral';
+  let emblem = ICONS.bowl;
+
+  if (mode === 'order') {
+    title = order.raw_status || order.status_label || '配送进行中';
+    badge = order.raw_status === order.status_label ? (order.stage >= 5 ? '已完成' : order.stage < 0 ? '已结束' : '进行中') : order.status_label;
+    badgeTone = order.stage >= 5 ? 'green' : order.stage < 0 ? 'gray' : order.status_key === 'pending_payment' ? 'amber' : 'orange';
+    emblem = STAGE_ICONS[Math.max(0, Math.min(STAGES.length - 1, order.stage))] || ICONS.bowl;
+    if (order.stage >= 5) subtitle = '这一单已送达。好好吃饭，下一顿继续交给我。';
+    else if (order.stage < 0) subtitle = '官方页面显示这笔订单已结束；如状态与预期不同，请在官方页面查看详情。';
+    else if (order.status_key === 'pending_payment') subtitle = '订单正在等待支付。完成支付后，商家才会开始备餐。';
+    else if (order.stage === 0) subtitle = '订单已提交，正在等待商家确认。页面有变化会自动刷新。';
+    else if (order.stage === 1) subtitle = '商家已经接单，正在为你准备餐品。';
+    else if (order.status_key === 'picking_up') subtitle = '骑手正在商家取餐，取到后就会出发。';
+    else if (order.stage === 2) subtitle = '骑手已接单，正在赶往商家取餐。';
+    else if (order.stage === 3) subtitle = '骑手已取到餐品，马上就要出发配送。';
+    else subtitle = '餐品正在路上。页面有新的配送进展时会自动刷新。';
+  } else if (mode === 'login') {
+    title = '请先在浏览器中登录';
+    subtitle = tracker.notice || '在弹出的独立浏览器窗口里手动完成登录，然后点击“打开订单”。';
+    badge = '需要登录';
+    badgeTone = 'amber';
+    emblem = ICONS.shield;
+  } else if (mode === 'error') {
+    title = '暂时没有连上浏览器';
+    subtitle = tracker.notice || '点击右侧“打开饿了么”重新启动独立浏览器窗口。';
+    badge = '未连接';
+    badgeTone = 'red';
+    emblem = ICONS.eye;
+  } else if (tracker) {
+    title = tracker.page_kind === 'home' ? '饿了么已打开' : tracker.page_kind === 'other' ? '正在浏览官方页面' : `${tracker.page_label || '页面'}已连接`;
+    subtitle = tracker.notice || '当前不在订单页。点开订单后，这里会显示送餐进度。';
+    badge = '已连接';
+    badgeTone = 'blue';
+    emblem = ICONS.eye;
+  }
+
+  $('statusTitle').textContent = title;
+  $('statusSubtitle').textContent = subtitle;
+  const badgeEl = $('statusBadge');
+  badgeEl.textContent = badge;
+  badgeEl.dataset.tone = badgeTone;
+  $('orderRef').textContent = mode === 'order' && order.order_ref ? order.order_ref : '';
+  $('statusEmblem').innerHTML = emblem;
+  $('statusEmblem').className = `status-emblem emblem-${mode}`;
+  renderStepper(order, mode);
+  renderMetrics(order, mode);
+  renderUpdates(tracker, mode);
+  renderControls(tracker, mode);
+}
+
+function renderControls(tracker, mode) {
+  const interrupted = state.monitoring && mode === 'error';
+  $('monitorState').className = 'monitor-state' + (state.monitoring && !interrupted ? ' active' : '');
+  $('monitorStateText').textContent = interrupted ? '连接中断' : state.monitoring ? '正在追踪' : state.everMonitored ? '已暂停' : '未开启';
+  const connected = tracker && !tracker.error && tracker.page_kind !== 'error';
+  $('pageLabel').textContent = connected ? tracker.page_label || '官方页面' : '尚未连接独立浏览器';
+  let pathText = '点击“打开饿了么”开始';
+  if (connected) {
+    try {
+      const parsed = new URL(tracker.url);
+      pathText = parsed.hostname + (parsed.pathname.length > 34 ? parsed.pathname.slice(0, 34) + '…' : parsed.pathname);
+    } catch (error) {
+      pathText = tracker.url || '官方页面';
+    }
+  }
+  $('pageUrl').textContent = pathText;
+  $('pageDot').className = 'page-dot' + (connected ? ' online' : tracker?.page_kind === 'error' ? ' error' : '');
+  document.querySelectorAll('[data-interval]').forEach((chip) => chip.classList.toggle('active', Number(chip.dataset.interval) === state.interval));
+  document.querySelectorAll('[data-alert]').forEach((chip) => chip.classList.toggle('active', Number(chip.dataset.alert) === state.alertDistance));
+  const btn = $('monitorBtn');
+  btn.innerHTML = state.monitoring ? `${ICONS.pause}<span>暂停实时追踪</span>` : `${ICONS.play}<span>开启实时追踪</span>`;
+  btn.classList.toggle('is-paused', state.monitoring);
+  $('monitorNote').textContent = state.monitorNote;
+  document.querySelectorAll('button').forEach((button) => { if (button.dataset.keepDisabled !== 'true' && button.dataset.busy !== 'true') button.disabled = Boolean(state.busy); });
+}
+
+function renderAgent() {
+  $('mcpCommand').textContent = 'eleme-agent.exe --mcp';
+  $('mcpCommand').title = state.mcpCommand || 'eleme-agent.exe --mcp';
+  $('copyLabel').textContent = state.copied ? '已复制' : '复制';
+  $('copyBtn').classList.toggle('copied', state.copied);
+}
+
+function renderSavedAddress() {
+  const address = state.savedAddress;
+  const labelEl = $('savedAddressLabel');
+  const box = $('savedAddressBox');
+  if (address) {
+    const label = address.alias && address.alias !== address.title ? `${address.alias} · ${address.title}` : address.title;
+    labelEl.textContent = clip(label, 24);
+    labelEl.title = label;
+    box.classList.add('has-address');
+    $('savedAddressBadge').textContent = '已记住';
+  } else {
+    labelEl.textContent = '还未记住地址';
+    labelEl.title = '让 Agent 选择官方收货地址并记住，之后可一键重新选择';
+    box.classList.remove('has-address');
+    $('savedAddressBadge').textContent = '待设置';
+  }
+}
+
+function renderAll() {
+  renderTracker();
+  renderAgent();
+  renderSavedAddress();
+}
+
+async function withBusy(key, button, action) {
+  if (state.busy) return;
+  state.busy = key;
+  if (button) {
+    button.dataset.busy = 'true';
+    button.disabled = true;
+  }
+  try {
+    await action();
+  } catch (error) {
+    state.monitorNote = '操作没有完成：' + (error?.message || String(error));
+    renderAll();
+  } finally {
+    state.busy = '';
+    if (button) {
+      delete button.dataset.busy;
+      button.disabled = false;
+    }
+    renderAll();
+  }
+}
+
+function openHome() {
+  const btn = $('openHomeBtn');
+  return withBusy('home', btn, async () => {
+    resetHistory();
+    state.monitorNote = '正在打开独立浏览器窗口…';
+    renderTracker();
+    const tracker = await api.OpenEleme();
+    state.tracker = null;
+    applyTracker(tracker);
+    state.monitorNote = tracker?.page_kind === 'login' ? '请在独立浏览器中手动登录' : '已连接到饿了么官方页面';
+  });
+}
+
+function openOrders() {
+  const btn = $('openOrdersBtn');
+  return withBusy('orders', btn, async () => {
+    resetHistory();
+    state.monitorNote = '正在打开官方订单页…';
+    renderTracker();
+    const tracker = await api.OpenOrders();
+    state.tracker = null;
+    applyTracker(tracker);
+    state.monitorNote = tracker?.page_kind === 'login' ? '请先完成手动登录，再打开订单' : '已读取官方订单页';
+  });
+}
+
+function toggleMonitor() {
+  const btn = $('monitorBtn');
+  return withBusy('monitor', btn, async () => {
+    if (state.monitoring) {
+      state.monitorNote = await api.StopMonitoring();
+      state.monitoring = false;
+    } else {
+      resetHistory();
+      state.monitorNote = await api.StartMonitoring(state.interval);
+      state.monitoring = true;
+      state.everMonitored = true;
+      if (native) {
+        // The first snapshot normally arrives from the backend event within a
+        // second; render the enabled state immediately.
+        renderAll();
+      } else {
+        applyTracker(state.demoTracker);
+      }
+    }
+  });
+}
+
+async function copyCommand() {
+  const text = state.mcpCommand || $('mcpCommand').textContent;
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch (error) {
+    const area = document.createElement('textarea');
+    area.value = text;
+    area.style.position = 'fixed';
+    area.style.opacity = '0';
+    document.body.appendChild(area);
+    area.select();
+    document.execCommand('copy');
+    area.remove();
+  }
+  state.copied = true;
+  renderAgent();
+  setTimeout(() => { state.copied = false; renderAgent(); }, 1600);
+}
+
+$('openHomeBtn').addEventListener('click', openHome);
+$('openOrdersBtn').addEventListener('click', openOrders);
+$('monitorBtn').addEventListener('click', toggleMonitor);
+$('copyBtn').addEventListener('click', copyCommand);
+$('intervalOptions').addEventListener('click', async (event) => {
+  const chip = event.target.closest('[data-interval]');
+  if (!chip || state.busy) return;
+  const next = Number(chip.dataset.interval);
+  if (![3, 5, 10].includes(next) || next === state.interval) return;
+  state.interval = next;
+  if (state.monitoring) {
+    try {
+      state.monitorNote = await api.StartMonitoring(next);
+    } catch (error) {
+      state.monitorNote = '调整频率失败：' + (error?.message || String(error));
+    }
+  }
+  renderAll();
+});
+
+$('alertOptions').addEventListener('click', async (event) => {
+  const chip = event.target.closest('[data-alert]');
+  if (!chip || state.busy) return;
+  const next = Number(chip.dataset.alert);
+  if (next === state.alertDistance) return;
+  try {
+    await api.SetAlertDistance(next);
+    state.alertDistance = next;
+  } catch (error) {
+    state.monitorNote = '设置通知失败：' + (error?.message || String(error));
+  }
+  renderAll();
+});
+
+if (native) {
+  EventsOn('eleme-tracker', (tracker) => {
+    // Failures are rendered too: an old status must never look like a live one.
+    applyTracker(tracker);
+  });
+  api.GetMCPCommand().then((command) => {
+    state.mcpCommand = command || '';
+    renderAgent();
+  }).catch(() => {});
+  api.GetAlertDistance().then((metres) => {
+    state.alertDistance = metres || 0;
+    renderAll();
+  }).catch(() => {});
+  api.GetSavedAddress().then((address) => {
+    state.savedAddress = address || null;
+    renderSavedAddress();
+  }).catch(() => {});
+}
+
+if (!native) {
+  state.history = [
+    {text: '骑手正在前往商家', time: formatClock(demoNow()), primary: true},
+    {text: '预计 18:45 送达', time: formatClock(demoNow(8)), primary: false},
+    {text: '距您 1.2km', time: formatClock(demoNow(14)), primary: false},
+  ];
+  state.history.forEach((item) => state.seen.add(item.text));
+  state.mcpCommand = await api.GetMCPCommand();
+}
+
+renderAll();

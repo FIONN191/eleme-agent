@@ -1,0 +1,115 @@
+export namespace main {
+	
+	export class OrderProgress {
+	    status_key: string;
+	    status_label: string;
+	    raw_status: string;
+	    stage: number;
+	    stage_label: string;
+	    rider?: string;
+	    eta?: string;
+	    distance?: string;
+	    distance_m?: number;
+	    order_ref?: string;
+	    highlights: string[];
+	
+	    static createFrom(source: any = {}) {
+	        return new OrderProgress(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.status_key = source["status_key"];
+	        this.status_label = source["status_label"];
+	        this.raw_status = source["raw_status"];
+	        this.stage = source["stage"];
+	        this.stage_label = source["stage_label"];
+	        this.rider = source["rider"];
+	        this.eta = source["eta"];
+	        this.distance = source["distance"];
+	        this.distance_m = source["distance_m"];
+	        this.order_ref = source["order_ref"];
+	        this.highlights = source["highlights"];
+	    }
+	}
+	export class SavedAddress {
+	    address_id: string;
+	    title: string;
+	    alias?: string;
+	    tag?: string;
+	    saved_at: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new SavedAddress(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.address_id = source["address_id"];
+	        this.title = source["title"];
+	        this.alias = source["alias"];
+	        this.tag = source["tag"];
+	        this.saved_at = source["saved_at"];
+	    }
+	}
+	export class Tracker {
+	    url: string;
+	    title: string;
+	    page_kind: string;
+	    page_label: string;
+	    logged_in: boolean;
+	    login_required: boolean;
+	    order?: OrderProgress;
+	    notice?: string;
+	    page_text?: string;
+	    updated_at: string;
+	    page_loaded_at?: string;
+	    stale?: boolean;
+	    fingerprint: string;
+	    error?: string;
+	    saved_address?: SavedAddress;
+	
+	    static createFrom(source: any = {}) {
+	        return new Tracker(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.url = source["url"];
+	        this.title = source["title"];
+	        this.page_kind = source["page_kind"];
+	        this.page_label = source["page_label"];
+	        this.logged_in = source["logged_in"];
+	        this.login_required = source["login_required"];
+	        this.order = this.convertValues(source["order"], OrderProgress);
+	        this.notice = source["notice"];
+	        this.page_text = source["page_text"];
+	        this.updated_at = source["updated_at"];
+	        this.page_loaded_at = source["page_loaded_at"];
+	        this.stale = source["stale"];
+	        this.fingerprint = source["fingerprint"];
+	        this.error = source["error"];
+	        this.saved_address = this.convertValues(source["saved_address"], SavedAddress);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+
+}
+

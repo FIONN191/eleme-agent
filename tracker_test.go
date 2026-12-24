@@ -1,0 +1,299 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestStatusRules(t *testing.T) {
+	cases := []struct {
+		text  string
+		key   string
+		stage int
+	}{
+		{"等待商家接单", "submitted", 0},
+		{"商家已接单", "merchant_accepted", 1},
+		{"商家备餐中", "preparing", 1},
+		{"骑手已接单", "rider_assigned", 2},
+		{"骑手正在前往商家", "rider_assigned", 2},
+		{"骑手已取餐", "picked_up", 3},
+		{"配送中", "delivering", 4},
+		{"骑手已取餐，配送中", "delivering", 4},
+		{"即将送达", "arriving", 4},
+		{"订单已送达", "delivered", 5},
+		{"订单已完成", "delivered", 5},
+		{"已完成", "delivered", 5},
+		{"骑手已完成取餐", "picked_up", 3},
+		{"待支付", "pending_payment", 0},
+		{"订单已取消", "cancelled", -1},
+		{"已退款", "refunded", -1},
+		{"第三方骑士已接单", "rider_assigned", 2},
+		{"第三方骑士正在取货", "picking_up", 2},
+		{"第三方骑士正在店内取货", "picking_up", 2},
+		{"骑士已取餐", "picked_up", 3},
+		{"第三方骑士正在送货", "delivering", 4},
+	}
+	for _, tc := range cases {
+		rule, ok := classifyStatus(tc.text)
+		if !ok {
+			t.Errorf("%q was not recognized", tc.text)
+			continue
+		}
+		if rule.key != tc.key || rule.stage != tc.stage {
+			t.Errorf("%q => %s/%d, want %s/%d", tc.text, rule.key, rule.stage, tc.key, tc.stage)
+		}
+	}
+	for _, text := range []string{"", "浏览菜单", "正在加载", "预计18:30送达"} {
+		if rule, ok := classifyStatus(text); ok {
+			t.Errorf("%q must not be a status, got %+v", text, rule)
+		}
+	}
+}
+
+func TestParseCompletedOrderDetail(t *testing.T) {
+	raw := strings.Join([]string{
+		"标题",
+		"订单已送到指定位置",
+		"送至",
+		"示例小区 1 栋 101",
+		"买家 13800138000",
+		"申请售后",
+		"再买一单",
+		"评价赢红包",
+		"号码保护",
+		"示例奶茶店(示例店)",
+		"共2件",
+		"总优惠¥4",
+		"实付¥21.8",
+		"收货信息",
+		"示例小区 1 栋 101 买家 13800138000",
+		"配送方式",
+		"闪购准时达",
+		"配送骑士",
+		"张师傅(安全之星)",
+		"送达时间",
+		"尽快送达",
+		"订单号",
+		"1000 0000 0000 0008 972",
+		"订单信息",
+		"骑士是否穿戴橙色淘宝闪购制服",
+	}, "\n")
+	p := ParseOrderProgress(raw, "订单已送到指定位置")
+	if p == nil {
+		t.Fatal("expected progress")
+	}
+	if p.StatusKey != "delivered" || p.Stage != 5 || p.StageLabel != "已送达" {
+		t.Fatalf("unexpected delivery progress: %+v", p)
+	}
+	if p.RawStatus != "订单已送到指定位置" {
+		t.Errorf("raw status = %q", p.RawStatus)
+	}
+	if p.Rider != "张师傅(安全之星)" {
+		t.Errorf("rider = %q", p.Rider)
+	}
+	if p.OrderRef != "尾号 8972" {
+		t.Errorf("order ref = %q", p.OrderRef)
+	}
+	for _, line := range p.Highlights {
+		if strings.Contains(line, "13800138000") || strings.Contains(line, "示例小区") {
+			t.Errorf("private delivery info leaked into highlights: %q", line)
+		}
+	}
+	if len(p.Highlights) == 0 || p.Highlights[0] != "订单已送到指定位置" {
+		t.Errorf("highlights = %#v", p.Highlights)
+	}
+}
+
+func TestParseActiveRiderOrder(t *testing.T) {
+	raw := strings.Join([]string{
+		"骑手正在前往商家",
+		"预计 18:45 送达",
+		"距您 1.2km",
+		"商家已接单",
+		"配送骑士",
+		"王师傅",
+		"订单号：202612241234567890",
+	}, "\n")
+	p := ParseOrderProgress(raw, "")
+	if p == nil {
+		t.Fatal("expected progress")
+	}
+	if p.StatusKey != "rider_assigned" || p.Stage != 2 {
+		t.Fatalf("unexpected status: %+v", p)
+	}
+	if p.Rider != "王师傅" {
+		t.Errorf("rider = %q", p.Rider)
+	}
+	if p.ETA != "预计 18:45 送达" {
+		t.Errorf("eta = %q", p.ETA)
+	}
+	if p.Distance != "距您 1.2km" {
+		t.Errorf("distance = %q", p.Distance)
+	}
+	if p.OrderRef != "尾号 7890" {
+		t.Errorf("order ref = %q", p.OrderRef)
+	}
+}
+
+func TestTitleHintWinsOverFooterText(t *testing.T) {
+	raw := "商家正在备餐中\n订单已准时送达后自动完成评价\n预计 19:10 送达"
+	p := ParseOrderProgress(raw, "商家正在备餐中")
+	if p == nil || p.StatusKey != "preparing" || p.Stage != 1 {
+		t.Fatalf("title hint should win: %+v", p)
+	}
+	if p.ETA != "预计 19:10 送达" {
+		t.Errorf("eta = %q", p.ETA)
+	}
+}
+
+func TestNoOrderOnOrdinaryPage(t *testing.T) {
+	if p := ParseOrderProgress("首页\n为你推荐附近的商家\n水果\n搜索", ""); p != nil {
+		t.Fatalf("ordinary page must not invent an order: %+v", p)
+	}
+}
+
+func TestPageClassification(t *testing.T) {
+	cases := map[string]string{
+		"https://h5.ele.me/login/?redirect=x":                                                  "login",
+		"https://passport.ele.me/oauth2/authorize":                                             "login",
+		"https://mclient.alipay.com/cashier/index":                                             "payment",
+		"https://h5.ele.me/minisite/pages/index/index?spm=x":                                   "home",
+		"https://h5.ele.me/minisite/order-list/index":                                          "orders",
+		"https://h5.ele.me/minisite/pages/order-list/index?spm=x":                              "orders",
+		"https://h5.ele.me/2021001185671035/pages/ele-order-detail-tb/ele-order-detail-tb?x=1": "order_detail",
+		"https://h5.ele.me/2021001185671035/pages/ele-takeout-index/ele-takeout-index":         "restaurant",
+		"https://h5.ele.me/newretail/p/ushop/":                                                 "restaurant",
+		"https://h5.ele.me/minisearch/result?from=mobile.default":                              "search",
+		"https://h5.ele.me/minisite/pages/checkout/index":                                      "checkout",
+		"https://h5.ele.me/minisite/pages/create-order/index":                                  "checkout",
+	}
+	for raw, want := range cases {
+		if got, _ := ClassifyPage(raw); got != want {
+			t.Errorf("ClassifyPage(%q) = %q, want %q", raw, got, want)
+		}
+	}
+}
+
+func TestFinanceGuard(t *testing.T) {
+	blocked := []string{"提交订单", "立即支付", "去支付", "确认付款", "开通免密支付", "打赏骑士", "取消订单", "申请退款", "联系骑手", "获取验证码"}
+	for _, label := range blocked {
+		if !financeGuardRE.MatchString(label) {
+			t.Errorf("expected guard to block %q", label)
+		}
+	}
+	allowed := []string{"加入购物车", "去结算", "搜索", "订单", "选规格", "返回", "首页", "切换地址", "商家", "收藏"}
+	for _, label := range allowed {
+		if financeGuardRE.MatchString(label) {
+			t.Errorf("ordinary shopping control %q was wrongly blocked", label)
+		}
+	}
+}
+
+func TestGuardedLabels(t *testing.T) {
+	for _, label := range []string{"去付款", "继续支付", "支付宝支付", "微信支付", "支付 ¥25.8", "¥25.8 支付", "确认提交", "提交 订单", "确认\n支付", "极速支付", "免密支付", "付款", "确认订单", "提交", "同意协议并支付", "确认送达", "电话骑士", "催单", "已收到", "立即登录", "登录", "开通超级吃货卡", "删除收货地址", "新增地址", "提交评价", "点击完成付款"} {
+		if !isGuardedLabel(label) {
+			t.Errorf("expected %q to be left to the human", label)
+		}
+	}
+	for _, label := range []string{"", "加入购物车", "去结算", "搜索", "待支付", "待付款", "备注", "实付¥21.8", "地址", "刷新", "去评价", "支持支付宝红包"} {
+		if isGuardedLabel(label) {
+			t.Errorf("ordinary label %q was blocked", label)
+		}
+	}
+}
+
+func TestPrivacyAndFingerprint(t *testing.T) {
+	if got := maskPhones("联系人 13800138000"); strings.Contains(got, "13800138000") {
+		t.Fatalf("phone not masked: %q", got)
+	}
+	if trackerFingerprint("a", "b") != trackerFingerprint("a", "b") {
+		t.Fatal("fingerprint must be deterministic")
+	}
+	if trackerFingerprint("a", "b") == trackerFingerprint("a", "c") {
+		t.Fatal("fingerprint must change with progress")
+	}
+}
+
+// The wording and line breaks are those of a real order carried by another
+// platform's rider; names, address and numbers are made up.
+func TestParseThirdPartyRiderOrder(t *testing.T) {
+	raw := strings.Join([]string{
+		"标题", "第三方骑士正在送货", "预计", "19:25-19:40", "送至", "示例小区 1 栋 101 买家 13800138000",
+		"确认送达", "联系商家", "电话骑士", "催单", "取消订单", "开发票", "做任务，领红包", "本单送达后计入任务进度",
+		"示例汉堡(示例店)", "共1件", "实付", "¥", "31.8", "配送方式", "商家自配送", "配送骑士", "自配送",
+		"发票", "未添加开票信息", "送达时间", "01-02(周五)19:25-19:40", "订单号", "1000000000000008972", "距你 2.5km",
+	}, "\n")
+	p := ParseOrderProgress(raw, "")
+	if p == nil {
+		t.Fatal("expected progress")
+	}
+	if p.StatusKey != "delivering" || p.RawStatus != "第三方骑士正在送货" {
+		t.Errorf("status = %+v", p)
+	}
+	if p.ETA != "预计 19:25-19:40" {
+		t.Errorf("eta = %q", p.ETA)
+	}
+	if p.Rider != "" {
+		t.Errorf("delivery method taken for the rider's name: %q", p.Rider)
+	}
+	if p.DistanceM != 2500 {
+		t.Errorf("distance = %q / %d", p.Distance, p.DistanceM)
+	}
+	if strings.Contains(strings.Join(p.Highlights, "|"), "2.5km") {
+		t.Errorf("the changing distance is listed as news: %q", p.Highlights)
+	}
+}
+
+func TestDistanceToUser(t *testing.T) {
+	for line, want := range map[string]int{
+		"距你 850m": 850, "距你 850M": 850, "距您0.9公里": 900, "距离您 1.0km": 1000, "距你 1.2KM": 1200, "距收货地址 300 米": 300,
+		"距商家 800m": 0, "距离 800m": 0, "预计 19:25": 0,
+	} {
+		if text, metres := extractDistance([]string{line}); metres != want || (text == "") != strings.HasPrefix(line, "预计") {
+			t.Errorf("%q => %q, %d m, want %d", line, text, metres, want)
+		}
+	}
+}
+
+func TestInteractiveOriginAllowlist(t *testing.T) {
+	b := &BrowserManager{homeURL: elemeURL}
+	for _, allowed := range []string{
+		"https://h5.ele.me/minisite/pages/index/index",
+		"https://m.ele.me/shop/123",
+	} {
+		if err := b.checkInteractiveURL(allowed); err != nil {
+			t.Errorf("expected %q allowed, got %v", allowed, err)
+		}
+	}
+	cases := map[string]string{
+		"https://h5.ele.me/login/":                   "login_required",
+		"https://passport.ele.me/oauth2/authorize":   "login_required",
+		"https://mclient.alipay.com/cashier/pay.htm": "human_confirmation_required",
+		"https://cashier.ele.me/pay":                 "human_confirmation_required",
+		"https://example.com/phishing":               "human_confirmation_required",
+		"http://h5.ele.me/minisite/pages/index":      "human_confirmation_required",
+	}
+	for raw, want := range cases {
+		if got := errorCode(b.checkInteractiveURL(raw)); got != want {
+			t.Errorf("checkInteractiveURL(%q) = %q, want %q", raw, got, want)
+		}
+	}
+}
+
+func TestFindChromeHonorsEnvOverride(t *testing.T) {
+	fake := filepath.Join(t.TempDir(), "fake-chrome")
+	if err := os.WriteFile(fake, []byte("stub"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("ELEME_AGENT_CHROME", fake)
+	got, err := findChrome()
+	if err != nil || got != fake {
+		t.Fatalf("findChrome with env = %q, err=%v, want %q", got, err, fake)
+	}
+	t.Setenv("ELEME_AGENT_CHROME", filepath.Join(t.TempDir(), "missing-chrome"))
+	if _, err := findChrome(); err == nil {
+		t.Fatal("findChrome accepted a nonexistent ELEME_AGENT_CHROME path")
+	}
+}
