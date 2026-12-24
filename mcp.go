@@ -41,7 +41,7 @@ type waitArgs struct {
 }
 
 type waitUntilArgs struct {
-	WithinMeters   int `json:"within_meters,omitempty" jsonschema:"return as soon as the rider, having picked up the food, is closer than this many metres, e.g. 1000. Omit it to wait only for the end of the order."`
+	WithinMeters   int `json:"within_meters,omitempty" jsonschema:"return as soon as the rider, having picked up the food, is at or within this many metres, e.g. 1000. Omit it to wait only for the end of the order."`
 	MaxWaitSeconds int `json:"max_wait_seconds,omitempty" jsonschema:"give up after this long, from 10 to 3600 seconds; default 600. Keep it below your client's tool-call timeout."`
 }
 
@@ -54,6 +54,10 @@ type selectAddressArgs struct {
 type dashboardArgs struct {
 	AutoTrack bool   `json:"auto_track,omitempty" jsonschema:"set true to also start live order tracking in the desktop dashboard"`
 	Mode      string `json:"mode,omitempty" jsonschema:"optional window form factor: 'island' for the always-on-top floating Dynamic Island capsule, or 'dashboard' for the full desktop panel"`
+}
+
+type alertDistanceArgs struct {
+	WithinMeters int `json:"within_meters" jsonschema:"0 disables the extra distance notification; otherwise notify when the rider is at or within this many metres, from 0 to 5000"`
 }
 
 func runMCP(noDashboard bool) error {
@@ -103,6 +107,28 @@ func runMCP(noDashboard bool) error {
 			return toolError(err), nil, nil
 		}
 		return textToolResult(map[string]any{"ok": true, "auto_track": args.AutoTrack, "mode": args.Mode, "message": "已打开或置前桌面面板/灵动岛。"}), nil, nil
+	})
+
+	mcp.AddTool(server, &mcp.Tool{
+		Name:        "eleme_set_alert_distance",
+		Description: "Set the desktop system-notification threshold for the currently tracked order. Pass 500 to notify when the rider is at or within 500 metres. The setting is saved locally and forwarded to the single-instance dashboard, which must remain open with live tracking enabled for Windows notifications to be delivered. Pass 0 to keep delivery notifications while disabling the extra distance notification.",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, args alertDistanceArgs) (*mcp.CallToolResult, any, error) {
+		if args.WithinMeters < 0 || args.WithinMeters > 5000 {
+			return toolError(&ActionError{Code: "invalid_alert_distance", Message: "提醒距离应在 0 到 5000 米之间。"}), nil, nil
+		}
+		if err := manager.prefs.SaveAlertDistance(args.WithinMeters); err != nil {
+			return toolError(err), nil, nil
+		}
+		if err := dashboard.ShowWithAlert(true, "", args.WithinMeters); err != nil {
+			return toolError(err), nil, nil
+		}
+		return textToolResult(map[string]any{
+			"ok":              true,
+			"within_meters":   args.WithinMeters,
+			"saved":           true,
+			"tracking_needed": true,
+			"message":         "已保存提醒距离，并通知桌面看板应用新设置。",
+		}), nil, nil
 	})
 
 	mcp.AddTool(server, &mcp.Tool{
@@ -206,7 +232,7 @@ func runMCP(noDashboard bool) error {
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "eleme_wait_until",
-		Description: "Wait locally, in ONE call, until the rider is within within_meters of the user (optional) or the order is delivered, cancelled or refunded. Saves tokens: nothing is returned in between. Opens the active order by itself when the browser shows the order list. Returns a short {reason, status, eta, distance, distance_m}; reason is within_distance, delivered, cancelled, refunded, timeout (call again if still wanted) or no_order (the browser is no longer on an order page). within_distance needs a distance on the official page, which some deliveries do not show; the wait then still ends on delivery. Read-only.",
+		Description: "Wait locally, in ONE call, until the rider is at or within within_meters of the user (optional) or the order is delivered, cancelled or refunded. Saves tokens: nothing is returned in between. Opens the active order by itself when the browser shows the order list. Returns a short {reason, status, eta, distance, distance_m}; reason is within_distance, delivered, cancelled, refunded, timeout (call again if still wanted) or no_order (the browser is no longer on an order page). within_distance needs a distance on the official page, which some deliveries do not show; the wait then still ends on delivery. Read-only.",
 	}, func(ctx context.Context, req *mcp.CallToolRequest, args waitUntilArgs) (*mcp.CallToolResult, any, error) {
 		limit := args.MaxWaitSeconds
 		if limit == 0 {

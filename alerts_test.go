@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -23,10 +24,10 @@ func TestOrderWatchReportsEachEventOnce(t *testing.T) {
 		{"an old order is on screen", reading("delivered", 5, 0, "OLD"), ""},
 		{"rider passes by before pickup", reading("picking_up", 2, 400, "A"), ""},
 		{"still far", reading("delivering", 4, 2500, "A"), ""},
-		{"exactly on the limit", reading("delivering", 4, 1000, "A"), ""},
+		{"exactly on the limit", reading("delivering", 4, 1000, "A"), eventNear},
 		{"reading that is not current", stale, ""},
 		{"page without an order", &Tracker{PageKind: "home"}, ""},
-		{"near", reading("delivering", 4, 900, "A"), eventNear},
+		{"near after the limit", reading("delivering", 4, 900, "A"), ""},
 		{"nearer", reading("delivering", 4, 300, "A"), ""},
 		{"away and near again", reading("arriving", 4, 950, "A"), ""},
 		{"looking at an older order", reading("delivered", 5, 0, "OLD"), ""},
@@ -72,6 +73,69 @@ func TestDashboardNotifications(t *testing.T) {
 	}
 	if len(sent) != 2 || !strings.Contains(sent[0], "850m") || !strings.HasPrefix(sent[1], "外卖已送达") {
 		t.Errorf("notifications = %q", sent)
+	}
+}
+
+func TestDashboardNotificationRetriesAfterFailure(t *testing.T) {
+	prefs := NewPreferencesStore(filepath.Join(t.TempDir(), "preferences.json"))
+	app := &App{browser: &BrowserManager{prefs: prefs}}
+	attempts := 0
+	app.notify = func(string, string) error {
+		attempts++
+		if attempts == 1 {
+			return errors.New("notification service unavailable")
+		}
+		return nil
+	}
+	if err := app.SetAlertDistance(500); err != nil {
+		t.Fatal(err)
+	}
+	tracker := &Tracker{PageKind: "order_detail", Order: ParseOrderProgress("第三方骑士正在送货\n距你\n500m", "")}
+	app.alert(tracker)
+	app.alert(tracker)
+	app.alert(tracker)
+	if attempts != 2 {
+		t.Fatalf("notification attempts = %d, want one retry and no duplicate after success", attempts)
+	}
+}
+
+func TestDashboardNotificationRetrySurvivesDeliveryTransition(t *testing.T) {
+	prefs := NewPreferencesStore(filepath.Join(t.TempDir(), "preferences.json"))
+	app := &App{browser: &BrowserManager{prefs: prefs}}
+	var sent []string
+	attempts := 0
+	app.notify = func(title, _ string) error {
+		attempts++
+		if attempts == 1 {
+			return errors.New("notification service unavailable")
+		}
+		sent = append(sent, title)
+		return nil
+	}
+	if err := app.SetAlertDistance(500); err != nil {
+		t.Fatal(err)
+	}
+	app.alert(reading("delivering", 4, 500, "A"))
+	app.alert(reading("delivered", 5, 0, "A"))
+	app.alert(reading("delivered", 5, 0, "A"))
+	if attempts != 3 || len(sent) != 2 || sent[0] != "骑手快到了" || sent[1] != "外卖已送达" {
+		t.Fatalf("attempts=%d sent=%q, want retry of near and one delivery notice", attempts, sent)
+	}
+}
+
+func TestDashboardNotificationCommitsQuietOrderSwitch(t *testing.T) {
+	prefs := NewPreferencesStore(filepath.Join(t.TempDir(), "preferences.json"))
+	app := &App{browser: &BrowserManager{prefs: prefs}}
+	var sent []string
+	app.notify = func(title, _ string) error {
+		sent = append(sent, title)
+		return nil
+	}
+	app.alert(reading("delivering", 4, 2500, "A"))
+	app.alert(reading("delivering", 4, 2500, "B"))
+	app.alert(reading("delivered", 5, 0, "B"))
+	if len(sent) != 1 || sent[0] != "外卖已送达" {
+		t.Fatalf("notifications after quiet order switch = %q, want delivery notice", sent)
 	}
 }
 

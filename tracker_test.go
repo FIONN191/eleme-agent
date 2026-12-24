@@ -272,12 +272,32 @@ func TestInteractiveOriginAllowlist(t *testing.T) {
 		"https://passport.ele.me/oauth2/authorize":   "login_required",
 		"https://mclient.alipay.com/cashier/pay.htm": "human_confirmation_required",
 		"https://cashier.ele.me/pay":                 "human_confirmation_required",
+		"https://phishing.ele.me/checkout":           "human_confirmation_required",
 		"https://example.com/phishing":               "human_confirmation_required",
 		"http://h5.ele.me/minisite/pages/index":      "human_confirmation_required",
 	}
 	for raw, want := range cases {
 		if got := errorCode(b.checkInteractiveURL(raw)); got != want {
 			t.Errorf("checkInteractiveURL(%q) = %q, want %q", raw, got, want)
+		}
+	}
+}
+
+func TestManagedPageURLAllowlist(t *testing.T) {
+	b := &BrowserManager{homeURL: elemeURL}
+	cases := map[string]bool{
+		"https://h5.ele.me/minisite/pages/index/index": true,
+		"https://ele.me/":                       true,
+		"https://www.ele.me/":                   true,
+		"https://m.ele.me/shop/123":             true,
+		"https://phishing.ele.me/checkout":      false,
+		"https://h5.ele.me.evil.example/":       false,
+		"http://h5.ele.me/minisite/pages/index": false,
+		"about:blank":                           false,
+	}
+	for raw, want := range cases {
+		if got := b.managedPageURL(raw); got != want {
+			t.Errorf("managedPageURL(%q) = %v, want %v", raw, got, want)
 		}
 	}
 }

@@ -79,10 +79,17 @@ func TestDashboardLauncherEnsureOnceAndShow(t *testing.T) {
 	if err := d.Show(false, "bogus"); errorCode(err) != "invalid_mode" {
 		t.Fatalf("Show(bogus) = %v, want invalid_mode", err)
 	}
+	if err := d.ShowWithAlert(true, "", 500); err != nil {
+		t.Fatalf("ShowWithAlert failed: %v", err)
+	}
+	if err := d.ShowWithAlert(true, "", 5001); errorCode(err) != "invalid_alert_distance" {
+		t.Fatalf("ShowWithAlert invalid distance = %v, want invalid_alert_distance", err)
+	}
 	want := [][]string{
 		{dashboardFlagFromMCP, dashboardFlagAutoTrack},
 		{dashboardFlagFromMCP, dashboardFlagFocus, dashboardFlagIsland},
 		{dashboardFlagFromMCP, dashboardFlagFocus, dashboardFlagAutoTrack, dashboardFlagDashboard},
+		{dashboardFlagFromMCP, dashboardFlagFocus, dashboardFlagAutoTrack, dashboardFlagAlert + "500"},
 	}
 	if !reflect.DeepEqual(calls, want) {
 		t.Fatalf("calls = %v, want %v", calls, want)
@@ -116,6 +123,12 @@ func TestParseDashboardFlags(t *testing.T) {
 	fromMCP, autoTrack, focus, mode = parseDashboardFlags([]string{"eleme-agent.exe", "--dashboard"})
 	if fromMCP || autoTrack || focus || mode != windowModeDashboard {
 		t.Fatalf("expected dashboard override, got %v %v %v %q", fromMCP, autoTrack, focus, mode)
+	}
+	if metres, ok := parseAlertDistanceFlag([]string{"--from-mcp", "--alert-distance=500"}); !ok || metres != 500 {
+		t.Fatalf("alert distance flag = %d,%v, want 500,true", metres, ok)
+	}
+	if _, ok := parseAlertDistanceFlag([]string{"--alert-distance=5001"}); ok {
+		t.Fatal("out-of-range alert distance flag should be ignored")
 	}
 }
 

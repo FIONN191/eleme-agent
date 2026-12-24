@@ -20,7 +20,7 @@ const (
 	dashboardMinHeight   = 700
 	islandWidth          = 420
 	islandCompactHeight  = 88
-	islandExpandedHeight = 240
+	islandExpandedHeight = 252
 )
 
 // MonitoringState describes whether the dashboard is actively polling so the
@@ -54,9 +54,15 @@ type App struct {
 	alertMu    sync.Mutex
 	watch      orderWatch
 	alertM     int
+	pending    *pendingNotification
 	notifyInit sync.Once
 	notifyErr  error
 	notify     func(title, body string) error
+}
+
+type pendingNotification struct {
+	title string
+	body  string
 }
 
 func NewApp() *App {
@@ -98,6 +104,9 @@ func (a *App) domReady(ctx context.Context) {
 
 func (a *App) onSecondInstanceLaunch(data options.SecondInstanceData) {
 	fromMCP, autoTrack, focus, modeOverride := parseDashboardFlags(data.Args)
+	if metres, ok := parseAlertDistanceFlag(data.Args); ok {
+		_ = a.SetAlertDistance(metres)
+	}
 	if modeOverride != "" {
 		a.SetWindowMode(modeOverride)
 	}
@@ -355,13 +364,26 @@ func (a *App) SetAlertDistance(metres int) error {
 func (a *App) alert(tracker *Tracker) {
 	a.alertMu.Lock()
 	defer a.alertMu.Unlock()
-	event := a.watch.step(tracker, a.alertM)
+	if a.pending != nil {
+		if err := a.notify(a.pending.title, a.pending.body); err != nil {
+			tracker.Notice = "系统通知没有发出：" + err.Error()
+			return
+		}
+		a.pending = nil
+	}
+	event, next := a.watch.preview(tracker, a.alertM)
 	if event == "" {
+		a.watch = next
 		return
 	}
-	if err := a.notify(alertText(event, tracker.Order)); err != nil {
+	title, body := alertText(event, tracker.Order)
+	if err := a.notify(title, body); err != nil {
+		a.pending = &pendingNotification{title: title, body: body}
+		a.watch = next
 		tracker.Notice = "系统通知没有发出：" + err.Error()
+		return
 	}
+	a.watch = next
 }
 
 func (a *App) systemNotification(title, body string) error {

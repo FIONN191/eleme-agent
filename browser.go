@@ -20,6 +20,7 @@ import (
 	"github.com/chromedp/cdproto/input"
 	"github.com/chromedp/cdproto/target"
 	"github.com/chromedp/chromedp"
+	"github.com/gofrs/flock"
 )
 
 const (
@@ -50,13 +51,14 @@ type BrowserManager struct {
 	targetID    target.ID
 	closed      bool
 
-	chrome     *exec.Cmd
-	portFile   string
-	profileDir string
-	homeURL    string
-	ordersURL  string
-	launchArgs []string
-	prefs      *PreferencesStore
+	chrome      *exec.Cmd
+	portFile    string
+	profileDir  string
+	homeURL     string
+	ordersURL   string
+	launchArgs  []string
+	prefs       *PreferencesStore
+	processLock *flock.Flock
 
 	dialogs dialogState
 	live    liveState

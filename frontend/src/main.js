@@ -15,12 +15,22 @@ import {
   StopMonitoring,
 } from '../wailsjs/go/main/App';
 import {EventsOn} from '../wailsjs/runtime/runtime';
+import {animate, celebrate, ping, rollText, setHTML, setText, wait} from './motion.js';
+import {journeyStage, SCENE, SCOOTER, skyFor} from './scene.js';
 import './app.css';
 
 const native = Boolean(window.go?.main?.App);
 const ALERTS = [[0, '仅送达'], [1000, '1 公里内'], [500, '500 米内']];
 const STAGES = ['已下单', '商家接单', '骑手接单', '已取餐', '配送中', '已送达'];
 const SHORT_STAGES = ['下单', '商家', '骑手', '取餐', '配送', '送达'];
+const AGENT_PROMPTS = [
+  '帮我找附近评分高的麻辣烫',
+  '用记住的地址，点两杯拿铁',
+  '骑手离我 500 米时叫我一声',
+  '外卖送到了直接提醒我',
+];
+// Matches the collapse transition in app.css: the window shrinks after it.
+const ISLAND_COLLAPSE_MS = 360;
 
 const urlParams = new URLSearchParams(window.location.search);
 const previewMode = urlParams.get('mode');
@@ -32,7 +42,7 @@ const ICONS = {
   clock: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5v5l3 1.8"/></svg>',
   rider: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 17.5a7 7 0 0 1 14 0"/><circle cx="12" cy="8" r="3.4"/><path d="M3.5 19.5h17"/></svg>',
   pin: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s6.5-5.5 6.5-11a6.5 6.5 0 1 0-13 0C5.5 15.5 12 21 12 21z"/><circle cx="12" cy="10" r="2.2"/></svg>',
-  bowl: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 12h17a8.5 8.5 0 0 1-17 0z"/><path d="M8 8.5c0-1.6 1.4-2 1.4-3.5M12 8.5c0-1.6 1.4-2 1.4-3.5M16 8.5c0-1.6 1.4-2 1.4-3.5"/></svg>',
+  bowl: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 12h17a8.5 8.5 0 0 1-17 0z"/><path class="steam" d="M8 8.5c0-1.6 1.4-2 1.4-3.5"/><path class="steam" d="M12 8.5c0-1.6 1.4-2 1.4-3.5"/><path class="steam" d="M16 8.5c0-1.6 1.4-2 1.4-3.5"/></svg>',
   external: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4l-8.5 8.5"/><path d="M10 6H5a1 1 0 0 0-1 1v12a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-5"/></svg>',
   receipt: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3.5h12v17l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6M9 16h3"/></svg>',
   arrow: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M14 7l5 5-5 5"/></svg>',
@@ -43,10 +53,8 @@ const ICONS = {
   shield: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v5.5c0 4.4-2.9 7.7-7 9.5-4.1-1.8-7-5.1-7-9.5V6z"/><path d="M9 12l2.2 2.2L15.5 10"/></svg>',
   eye: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6z"/><circle cx="12" cy="12" r="2.6"/></svg>',
   hand: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 11V6.5a1.5 1.5 0 0 1 3 0V10M11 10V5a1.5 1.5 0 0 1 3 0v5M14 10V6.5a1.5 1.5 0 0 1 3 0V14c0 3.8-2.8 6.5-6.2 6.5-2.4 0-4-1.1-5.5-3.5L4 13.2a1.6 1.6 0 0 1 2.7-1.7L8 13"/></svg>',
-  spark: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.8 5.7L19.5 10l-5.7 1.8L12 17.5l-1.8-5.7L4.5 10l5.7-1.3z"/><path d="M18.5 16l.7 2 2 .7-2 .7-.7 2-.7-2-2-.7 2-.7z"/></svg>',
   island: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="7.5" width="18" height="9" rx="4.5"/><circle cx="8" cy="12" r="1.7" fill="currentColor" stroke="none"/><path d="M12.5 12h4.5"/></svg>',
   chevronDown: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 9.5L12 15l5.5-5.5"/></svg>',
-  chevronUp: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 14.5L12 9l5.5 5.5"/></svg>',
   expand: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 4.5H19.5V9.5M19.5 4.5L13.5 10.5M9.5 19.5H4.5V14.5M4.5 19.5L10.5 13.5"/></svg>',
   minimize: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12h12"/></svg>',
   close: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17"/></svg>',
@@ -66,18 +74,29 @@ function demoNow(offsetSeconds = 0) {
   return new Date(Date.now() - offsetSeconds * 1000).toISOString();
 }
 
-const demoOrder = {
-  status_key: 'rider_assigned',
-  status_label: '骑手已接单',
-  raw_status: '骑手正在前往商家',
-  stage: 2,
-  stage_label: '骑手接单',
-  rider: '陈师傅',
-  eta: '预计 18:45 送达',
-  distance: '距您 1.2km',
+const demoOrder = (stage, status_key, status_label, raw_status, extra = {}) => ({
+  stage,
+  status_key,
+  status_label,
+  raw_status,
+  stage_label: STAGES[stage],
   order_ref: '尾号 8972',
-  highlights: ['骑手正在前往商家', '预计 18:45 送达', '距您 1.2km'],
-};
+  highlights: [raw_status, extra.eta, extra.distance].filter(Boolean),
+  ...extra,
+});
+
+const DEMO_RIDER = {rider: '陈师傅', eta: '预计 18:45 送达'};
+const DEMO_ORDERS = [
+  demoOrder(0, 'submitted', '已下单', '等待商家接单'),
+  demoOrder(1, 'preparing', '商家已接单', '商家正在备餐', {eta: '预计 18:50 送达'}),
+  demoOrder(2, 'rider_assigned', '骑手已接单', '骑手正在前往商家', {...DEMO_RIDER, distance: '距您 1.2km', distance_m: 1200}),
+  demoOrder(3, 'picked_up', '骑手已取餐', '骑手已取到餐品', {...DEMO_RIDER, distance: '距您 1.4km', distance_m: 1400}),
+  demoOrder(4, 'delivering', '配送中', '骑手正在送货', {...DEMO_RIDER, distance: '距您 1.1km', distance_m: 1100}),
+  demoOrder(4, 'delivering', '配送中', '骑手正在送货', {...DEMO_RIDER, eta: '预计 18:42 送达', distance: '距您 380m', distance_m: 380}),
+  demoOrder(5, 'delivered', '已送达', '订单已送达', {rider: '陈师傅'}),
+];
+// Browser preview only: ?step=0…6 shows one moment, ?demo=play runs them all.
+const demoStep = Math.min(DEMO_ORDERS.length - 1, Math.max(0, Number(urlParams.get('step') ?? 2) || 0));
 
 const demoAddress = {
   address_id: 'addr_0123456789abcdef',
@@ -133,7 +152,7 @@ const api = native
 const state = {
   tracker: null,
   demoTracker: null,
-  windowMode: initialWindowMode,
+  windowMode: native ? '' : initialWindowMode, // '' until the backend says which form the window has
   monitoring: native ? false : true,
   everMonitored: native ? false : true,
   interval: 5,
@@ -153,7 +172,7 @@ state.demoTracker = {
   page_kind: 'order_detail',
   page_label: '订单详情',
   logged_in: true,
-  order: demoOrder,
+  order: DEMO_ORDERS[demoStep],
   updated_at: demoNow(),
   fingerprint: 'demo-rider-assigned',
 };
@@ -164,21 +183,19 @@ document.body.classList.toggle('is-native', native);
 document.body.classList.toggle('is-transparent-preview', !native && urlParams.get('transparent') === '1');
 app.innerHTML = `
   <div class="dashboard-frame" id="dashboardFrame">
-    <div class="ambient ambient-orange"></div>
-    <div class="ambient ambient-blue"></div>
     <main class="shell">
       <header class="topbar">
         <div class="brand">
           <div class="brand-mark">${ICONS.bowl}</div>
           <div class="brand-copy">
-            <div class="brand-line"><h1>饿了么 Agent</h1><span class="version-tag">LOCAL · v0.4.0</span></div>
+            <div class="brand-line"><h1>饿了么 Agent</h1><span class="version-tag">v0.4.0</span></div>
             <p>帮你找店、选餐、加购，也替你盯着那顿饭什么时候到。</p>
           </div>
         </div>
-        <div class="header-pills">
-          <span class="pill pill-safe">${ICONS.shield}<span>本机运行</span></span>
-          <span class="pill pill-agent"><i class="status-dot"></i><span>MCP 已就绪</span></span>
-          <button class="pill pill-island" id="toIslandBtn" type="button" title="切换为常驻置顶的桌面悬浮灵动岛">${ICONS.island}<span>灵动岛</span></button>
+        <div class="header-side">
+          <span class="header-fact">${ICONS.shield}<span>本机运行</span></span>
+          <span class="header-fact"><i class="status-dot"></i><span>MCP 已就绪</span></span>
+          <button class="island-switch" id="toIslandBtn" type="button" title="切换为常驻置顶的桌面悬浮灵动岛">${ICONS.island}<span>灵动岛</span></button>
           <div class="win-controls" aria-label="窗口控制">
             <button class="win-btn" id="winMinBtn" type="button" aria-label="最小化" title="最小化">${ICONS.minimize}</button>
             <button class="win-btn win-btn-close" id="winCloseBtn" type="button" aria-label="关闭" title="关闭">${ICONS.close}</button>
@@ -186,169 +203,150 @@ app.innerHTML = `
         </div>
       </header>
 
-    <div class="dashboard">
-      <section class="tracking-card" id="trackingCard">
-        <div class="card-glow"></div>
-        <div class="card-head">
-          <div class="kicker"><span class="live-signal"><i></i></span><span class="kicker-text">LIVE TRACKING</span><span class="kicker-divider">/</span><span>送餐进度</span></div>
-          <div class="source-chip">${ICONS.shield}<span>来源：饿了么官方页面</span></div>
-        </div>
+      <div class="dashboard">
+        <section class="tracking-card" id="trackingCard" aria-label="送餐进度">
+          <div class="status-top">
+            <span class="status-badge" id="statusBadge">进行中</span>
+            <span class="order-ref" id="orderRef"></span>
+            <span class="read-stamp"><svg class="read-ring" id="refreshOrb" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6"/><circle class="read-arc" cx="8" cy="8" r="6" pathLength="1"/></svg><span id="updatedText">尚未读取页面</span></span>
+          </div>
+          <h2 id="statusTitle">等待你的下一餐</h2>
+          <p class="status-subtitle" id="statusSubtitle">打开饿了么，Agent 可以帮你找店、选餐、加购；下单后这里会持续刷新送餐进度。</p>
 
-        <div class="status-row">
-          <div class="status-copy">
-            <div class="status-meta-row">
-              <span class="status-badge" id="statusBadge">进行中</span>
-              <span class="order-ref" id="orderRef"></span>
+          <div class="journey" id="journey">
+            ${SCENE}
+            <div class="stepper" id="stepper">
+              <div class="step-track"><i></i></div>
+              ${STAGES.map((label, index) => `<div class="step"><div class="step-node"><span class="step-icon">${STAGE_ICONS[index]}</span><span class="step-check">${ICONS.check}</span></div><div class="step-label">${label}</div></div>`).join('')}
             </div>
-            <h2 id="statusTitle">等待你的下一餐</h2>
-            <p id="statusSubtitle">打开饿了么，Agent 可以帮你找店、选餐、加购；下单后这里会持续刷新送餐进度。</p>
           </div>
-          <div class="status-emblem" id="statusEmblem">${ICONS.bowl}</div>
-        </div>
 
-        <div class="stepper-wrap">
-          <div class="stepper" id="stepper"></div>
-        </div>
-
-        <div class="metrics" id="metrics"></div>
-
-        <div class="updates-panel">
-          <div class="updates-head">
-            <div class="updates-title"><span class="updates-icon">${ICONS.spark}</span><span>页面动态</span></div>
-            <div class="updates-stamp"><span class="refresh-orb" id="refreshOrb"></span><span id="updatedText">尚未读取页面</span></div>
+          <div class="metrics" id="metrics">
+            ${[0, 1, 2].map(() => '<div class="metric"><div class="metric-head"><span class="metric-icon"></span><span class="metric-label"></span></div><div class="metric-value"></div><div class="metric-caption"></div></div>').join('')}
           </div>
-          <div class="updates-list" id="updatesList"></div>
-        </div>
-      </section>
 
-      <aside class="side-column">
-        <section class="agent-card">
-          <div class="agent-grid-bg"></div>
-          <div class="agent-head">
-            <div class="agent-label"><span class="agent-mini-icon">${ICONS.spark}</span><span>AGENT CONSOLE</span></div>
-            <span class="agent-ready"><i></i>READY</span>
-          </div>
-          <h3>把点餐交给 Agent</h3>
-          <p>说想吃什么，让 Agent 帮你找店、选餐、加购物车，记住常送地址，再一起盯着外卖到门口。</p>
-          <div class="mcp-box">
-            <div class="mcp-box-head"><span>MCP 启动命令</span><span class="tool-count">19 个工具</span></div>
-            <div class="mcp-command-row">
-              <code id="mcpCommand">eleme-agent.exe --mcp</code>
-              <button class="copy-btn" id="copyBtn" type="button" aria-label="复制 MCP 启动命令">${ICONS.copy}<span id="copyLabel">复制</span></button>
+          <div class="updates-panel">
+            <div class="updates-head"><h3>页面动态</h3><span>来自饿了么官方页面</span></div>
+            <div class="updates-list" id="updatesList">
+              <ul class="timeline-list" id="timeline"></ul>
+              <p class="updates-empty" id="updatesEmpty"></p>
             </div>
           </div>
         </section>
 
-        <section class="control-card">
-          <div class="control-head">
-            <div>
-              <div class="section-kicker">YOUR ASSISTANT</div>
+        <aside class="side-column">
+          <section class="agent-card">
+            <h3>把点餐交给 Agent</h3>
+            <p>接上 MCP，然后像这样跟它说：</p>
+            <div class="agent-prompt"><span id="agentPrompt">${AGENT_PROMPTS[0]}</span></div>
+            <div class="mcp-box">
+              <div class="mcp-box-head"><span>MCP 启动命令</span><span>20 个工具</span></div>
+              <div class="mcp-command-row">
+                <code id="mcpCommand">eleme-agent.exe --mcp</code>
+                <button class="copy-btn" id="copyBtn" type="button" aria-label="复制 MCP 启动命令"><span class="copy-icon">${ICONS.copy}${ICONS.check}</span><span id="copyLabel">复制</span></button>
+              </div>
+            </div>
+          </section>
+
+          <section class="control-card">
+            <div class="control-head">
               <h3>浏览器与追踪</h3>
+              <div class="monitor-state" id="monitorState"><i></i><span id="monitorStateText">未开启</span></div>
             </div>
-            <div class="monitor-state" id="monitorState"><i></i><span id="monitorStateText">未开启</span></div>
-          </div>
 
-          <div class="page-now">
-            <div class="page-icon">${ICONS.eye}</div>
-            <div class="page-copy">
-              <span class="page-caption">当前页面</span>
-              <strong id="pageLabel">尚未连接独立浏览器</strong>
-              <span class="page-url" id="pageUrl">点击“打开饿了么”开始</span>
-            </div>
-            <i class="page-dot" id="pageDot"></i>
-          </div>
-
-          <div class="open-actions">
-            <button class="btn btn-primary" id="openHomeBtn" type="button"><span class="btn-icon">${ICONS.external}</span><span>打开饿了么</span></button>
-            <button class="btn btn-outline" id="openOrdersBtn" type="button"><span class="btn-icon">${ICONS.receipt}</span><span>打开订单</span></button>
-          </div>
-
-          <div class="control-divider"></div>
-
-          <div class="tracking-controls">
-            <div class="interval-row">
-              <span class="interval-label">刷新频率</span>
-              <div class="interval-options" id="intervalOptions" role="group" aria-label="刷新频率">
-                ${[3, 5, 10].map((sec) => `<button type="button" class="interval-chip${sec === 5 ? ' active' : ''}" data-interval="${sec}">${sec} 秒</button>`).join('')}
+            <div class="info-row">
+              <span class="info-icon">${ICONS.eye}<i class="page-dot" id="pageDot"></i></span>
+              <div class="info-copy">
+                <strong id="pageLabel">尚未连接独立浏览器</strong>
+                <span id="pageUrl">点击“打开饿了么”开始</span>
               </div>
             </div>
-            <div class="interval-row" title="开启实时追踪后生效。送达、取消或退款总会通知；也可以在骑手靠近时多通知一次">
-              <span class="interval-label">系统通知</span>
-              <div class="interval-options" id="alertOptions" role="group" aria-label="系统通知">
-                ${ALERTS.map(([metres, label]) => `<button type="button" class="interval-chip" data-alert="${metres}">${label}</button>`).join('')}
-              </div>
-            </div>
-            <button class="btn btn-track" id="monitorBtn" type="button">${ICONS.play}<span>开启实时追踪</span></button>
-            <div class="monitor-note" id="monitorNote">${state.monitorNote}</div>
-            <div class="saved-address" id="savedAddressBox">
-              <span class="saved-address-icon">${ICONS.pin}</span>
-              <div class="saved-address-copy">
-                <span>默认收货地址</span>
+            <div class="info-row" id="savedAddressBox">
+              <span class="info-icon">${ICONS.pin}</span>
+              <div class="info-copy">
                 <strong id="savedAddressLabel">还未记住地址</strong>
+                <span>默认收货地址</span>
               </div>
-              <span class="saved-address-badge" id="savedAddressBadge">待设置</span>
+              <span class="info-tag" id="savedAddressBadge">待设置</span>
             </div>
-          </div>
-        </section>
-      </aside>
-    </div>
 
-    <footer class="trust-bar">
-      <div class="trust-item"><span class="trust-icon">${ICONS.shield}</span><span><strong>只在本机</strong>不读取 Cookie、Token 或支付信息</span></div>
-      <div class="trust-separator"></div>
-      <div class="trust-item"><span class="trust-icon">${ICONS.eye}</span><span><strong>只看官方页面</strong>按渲染文字更新，不调用私有接口</span></div>
-      <div class="trust-separator"></div>
-      <div class="trust-item"><span class="trust-icon">${ICONS.hand}</span><span><strong>关键一步留给你</strong>登录、提交订单、付款由你亲自完成</span></div>
-    </footer>
+            <div class="open-actions">
+              <button class="btn btn-primary" id="openHomeBtn" type="button">${ICONS.external}<span>打开饿了么</span></button>
+              <button class="btn btn-outline" id="openOrdersBtn" type="button">${ICONS.receipt}<span>打开订单</span></button>
+            </div>
+
+            <div class="tracking-controls">
+              <div class="option-row">
+                <span class="option-label">刷新频率</span>
+                <div class="segment" id="intervalOptions" role="group" aria-label="刷新频率">
+                  ${[3, 5, 10].map((sec) => `<button type="button" class="segment-chip${sec === 5 ? ' active' : ''}" data-interval="${sec}">${sec} 秒</button>`).join('')}
+                </div>
+              </div>
+              <div class="option-row" title="开启实时追踪后生效。送达、取消或退款总会通知；也可以在骑手靠近时多通知一次">
+                <span class="option-label">系统通知</span>
+                <div class="segment" id="alertOptions" role="group" aria-label="系统通知">
+                  ${ALERTS.map(([metres, label]) => `<button type="button" class="segment-chip" data-alert="${metres}">${label}</button>`).join('')}
+                </div>
+              </div>
+              <button class="btn btn-track" id="monitorBtn" type="button">${ICONS.play}<span>开启实时追踪</span></button>
+              <div class="monitor-note" id="monitorNote">${state.monitorNote}</div>
+            </div>
+          </section>
+        </aside>
+      </div>
+
+      <footer class="trust-bar">
+        <span>${ICONS.shield}<strong>只在本机</strong>不读取 Cookie、Token 或支付信息</span>
+        <span>${ICONS.eye}<strong>只看官方页面</strong>按渲染文字更新，不调用私有接口</span>
+        <span>${ICONS.hand}<strong>关键一步留给你</strong>登录、提交订单、付款由你亲自完成</span>
+      </footer>
     </main>
   </div>
 
   <div class="island-stage" id="islandStage">
-    <div class="island-pill" id="islandPill">
-      <div class="island-pod" id="islandPod">${ICONS.bowl}</div>
-      <div class="island-pill-copy" id="islandDragCopy" title="拖动移动位置 · 双击切回完整看板">
-        <div class="island-pill-top">
-          <strong id="islandTitle">等待你的下一餐</strong>
+    <div class="island-shell" id="islandShell">
+      <div class="island-head" id="islandHead">
+        <div class="island-pod" id="islandPod">
+          <svg class="island-ring" viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="18"/><circle class="island-ring-value" cx="20" cy="20" r="18" pathLength="1"/></svg>
+          <span class="island-pod-icon" id="islandPodIcon">${ICONS.bowl}</span>
         </div>
-        <div class="island-pill-bottom">
-          <div class="island-micro-bars" id="islandMicroBars"></div>
-          <span class="island-meta" id="islandMeta">点击打开饿了么</span>
-        </div>
-      </div>
-      <div class="island-pill-right">
-        <span class="island-metric" id="islandMetric">待命中</span>
-        <button class="island-icon-btn" id="islandExpandBtn" type="button" aria-label="展开灵动岛" title="展开快捷卡片">${ICONS.chevronDown}</button>
-        <button class="island-icon-btn" id="islandFullBtn" type="button" aria-label="回到完整看板" title="回到完整看板">${ICONS.expand}</button>
-      </div>
-    </div>
-
-    <div class="island-card" id="islandCard">
-      <div class="island-card-head">
-        <div class="island-pod" id="islandCardPod">${ICONS.bowl}</div>
-        <div class="island-card-heading" title="拖动移动位置">
-          <div class="island-card-meta">
-            <span class="island-card-badge" id="islandCardBadge">进行中</span>
-            <span class="island-card-ref" id="islandCardRef"></span>
-            <span class="island-card-stamp" id="islandCardStamp"></span>
+        <div class="island-copy" id="islandDragCopy" title="拖动移动位置 · 双击切回完整看板">
+          <div class="island-copy-compact">
+            <strong id="islandTitle">等待你的下一餐</strong>
+            <span class="island-meta" id="islandMeta">单击展开</span>
           </div>
-          <strong id="islandCardTitle">等待你的下一餐</strong>
+          <div class="island-copy-open">
+            <div class="island-card-meta">
+              <span class="island-card-badge" id="islandCardBadge">进行中</span>
+              <span id="islandCardRef"></span>
+              <span class="island-card-stamp" id="islandCardStamp"></span>
+            </div>
+            <strong id="islandCardTitle">等待你的下一餐</strong>
+          </div>
         </div>
-        <div class="island-card-actions">
-          <button class="island-icon-btn" id="islandCollapseBtn" type="button" aria-label="收起为胶囊" title="收起为胶囊">${ICONS.chevronUp}</button>
-          <button class="island-icon-btn" id="islandCardFullBtn" type="button" aria-label="完整看板" title="完整看板">${ICONS.expand}</button>
+        <div class="island-head-right">
+          <span class="island-metric" id="islandMetric">待命中</span>
+          <button class="island-icon-btn island-toggle" id="islandExpandBtn" type="button" aria-label="展开灵动岛" title="展开快捷卡片">${ICONS.chevronDown}</button>
+          <button class="island-icon-btn island-full" id="islandFullBtn" type="button" aria-label="回到完整看板" title="回到完整看板">${ICONS.expand}</button>
           <button class="island-icon-btn island-icon-close" id="islandCloseBtn" type="button" aria-label="关闭" title="关闭">${ICONS.close}</button>
         </div>
       </div>
 
-      <div class="island-stepper" id="islandStepper"></div>
-
-      <div class="island-stats" id="islandStats"></div>
-
-      <div class="island-footer">
-        <button class="island-chip-btn" id="islandTrackBtn" type="button"><i class="island-chip-dot"></i><span id="islandTrackLabel">开启追踪</span></button>
-        <button class="island-chip-btn" id="islandAlertBtn" type="button">${ICONS.bell}<span id="islandAlertLabel">仅送达</span></button>
-        <button class="island-chip-btn" id="islandOrdersBtn" type="button">${ICONS.receipt}<span>订单</span></button>
-        <button class="island-chip-btn island-chip-accent" id="islandExpandFullBtn" type="button">${ICONS.expand}<span>完整看板</span></button>
+      <div class="island-body" id="islandBody">
+        <div class="island-route" id="islandRoute">
+          <div class="island-rider">${SCOOTER}</div>
+          <div class="step-track"><i></i></div>
+          ${SHORT_STAGES.map((label) => `<div class="istep"><span class="istep-dot"></span><span class="istep-label">${label}</span></div>`).join('')}
+        </div>
+        <div class="island-stats" id="islandStats">
+          ${[0, 1, 2].map(() => '<div class="istat"><span class="istat-label"></span><strong class="istat-val"></strong></div>').join('')}
+        </div>
+        <div class="island-footer">
+          <button class="island-chip-btn" id="islandTrackBtn" type="button"><i class="island-chip-dot"></i><span id="islandTrackLabel">开启追踪</span></button>
+          <button class="island-chip-btn" id="islandAlertBtn" type="button">${ICONS.bell}<span id="islandAlertLabel">仅送达</span></button>
+          <button class="island-chip-btn" id="islandOrdersBtn" type="button">${ICONS.receipt}<span>订单</span></button>
+          <button class="island-chip-btn island-chip-accent" id="islandExpandFullBtn" type="button">${ICONS.expand}<span>完整看板</span></button>
+        </div>
       </div>
     </div>
   </div>
@@ -376,6 +374,7 @@ function applyTracker(tracker) {
   }
   const prev = state.tracker;
   const order = tracker.order;
+  const justDelivered = order?.stage >= 5 && prev?.order?.stage >= 0 && prev.order.stage < 5;
   if (prev?.order && order) {
     const changedOrder = prev.order.order_ref && order.order_ref && prev.order.order_ref !== order.order_ref;
     const newCycle = prev.order.stage >= 5 && order.stage >= 0 && order.stage <= 2;
@@ -393,6 +392,25 @@ function applyTracker(tracker) {
   }
   state.tracker = tracker;
   renderAll();
+  showReading();
+  if (justDelivered) setTimeout(() => celebrate($('sceneParty')), 1100);
+}
+
+let readRing = null;
+
+// showReading marks the arrival of one reading: a ripple on the live dots, and
+// a ring that fills until the next one is due.
+function showReading() {
+  const live = state.monitoring && !state.tracker?.stale && currentMode(state.tracker) !== 'error';
+  readRing?.cancel();
+  readRing = null;
+  if (!live || !state.windowMode) return;
+  if (state.windowMode === 'dashboard') {
+    readRing = animate($('refreshOrb').querySelector('.read-arc'), [{strokeDashoffset: 1}, {strokeDashoffset: 0}], {duration: state.interval * 1000, easing: 'linear', fill: 'forwards'});
+    ping($('monitorState').querySelector('i'));
+  } else {
+    ping($('islandPod'));
+  }
 }
 
 function currentMode(tracker) {
@@ -401,6 +419,11 @@ function currentMode(tracker) {
   if (tracker.page_kind === 'login') return 'login';
   if (tracker.order) return 'order';
   return 'idle';
+}
+
+function isNearby(order) {
+  const limit = state.alertDistance > 0 ? state.alertDistance : 500;
+  return Boolean(order) && order.stage >= 3 && order.stage < 5 && order.distance_m > 0 && order.distance_m <= limit;
 }
 
 function metricETA(order, mode) {
@@ -437,38 +460,37 @@ function metricThird(order, mode) {
 
 function renderMetrics(order, mode) {
   const items = [metricETA(order, mode), metricRider(order, mode), metricThird(order, mode)];
-  $('metrics').innerHTML = items.map((item) => `
-    <div class="metric metric-${item.tone}">
-      <div class="metric-icon">${item.avatar ? `<span class="rider-initial">${esc(item.avatar)}</span>` : (ICONS[item.icon] || ICONS.clock)}</div>
-      <div class="metric-copy">
-        <div class="metric-label">${esc(item.label)}</div>
-        <div class="metric-value">${esc(item.value)}</div>
-        <div class="metric-caption">${esc(item.caption)}</div>
-      </div>
-    </div>`).join('');
+  [...$('metrics').children].forEach((el, index) => {
+    const item = items[index];
+    el.dataset.tone = item.tone;
+    setHTML(el.querySelector('.metric-icon'), ICONS[item.icon] || ICONS.clock);
+    el.querySelector('.metric-label').textContent = item.label;
+    const value = el.querySelector('.metric-value');
+    rollText(value, item.value);
+    value.classList.toggle('is-long', Array.from(item.value).length > 7);
+    const caption = el.querySelector('.metric-caption');
+    caption.textContent = item.caption;
+    caption.title = item.caption;
+  });
 }
 
-function renderStepper(order, mode) {
+function renderJourney(order, mode) {
   const active = mode === 'order' ? order.stage : -1;
-  const delivered = active >= 5;
-  let html = '';
-  STAGES.forEach((label, index) => {
-    let cls = 'future';
-    if (active >= 0) {
-      if (index < active) cls = 'done';
-      else if (index === active) cls = delivered ? 'active delivered' : 'active';
-    }
-    if (active < 0 && index === 0 && (mode === 'idle' || mode === 'login')) cls = 'future first';
-    const inner = cls === 'done' ? ICONS.check : STAGE_ICONS[index];
-    html += `
-      <div class="step ${cls}">
-        <div class="step-node"><span class="step-icon">${inner}</span></div>
-        <div class="step-label">${label}</div>
-      </div>`;
-    if (index < STAGES.length - 1) html += `<div class="step-line ${active > index ? 'filled' : ''}"><i></i></div>`;
-  });
-  $('stepper').innerHTML = html;
-  $('stepper').className = 'stepper' + (active < 0 ? ' is-idle' : '') + (delivered ? ' is-complete' : '');
+  const journey = $('journey');
+  journey.style.setProperty('--at', String(journeyStage(active >= 0 ? order : null)));
+  journey.dataset.sky = ['day', 'dusk', 'night'].includes(urlParams.get('sky')) ? urlParams.get('sky') : skyFor();
+  journey.classList.toggle('is-idle', active < 0);
+  journey.classList.toggle('is-cooking', active >= 1 && active <= 3);
+  journey.classList.toggle('has-rider', active >= 2);
+  journey.classList.toggle('is-riding', state.monitoring && !state.tracker?.stale && (active === 2 || active === 4));
+  journey.classList.toggle('is-near', mode === 'order' && isNearby(order));
+  journey.classList.toggle('is-complete', active >= 5);
+  document.querySelectorAll('#stepper .step').forEach((step, index) => markStep(step, index, active));
+}
+
+function markStep(step, index, active) {
+  step.classList.toggle('done', active > index);
+  step.classList.toggle('active', active === index);
 }
 
 function renderUpdates(tracker, mode) {
@@ -481,42 +503,60 @@ function renderUpdates(tracker, mode) {
   else if (tracker?.stale) updated = `刷新失败，内容停在 ${formatClock(contentTime)}`;
   else if (contentTime) updated = `${order ? '官方页面更新于' : state.monitoring ? '自动刷新' : '最近读取'} ${formatClock(contentTime)}`;
   $('updatedText').textContent = updated;
-  $('refreshOrb').classList.toggle('spinning', state.monitoring && mode !== 'error' && !tracker?.stale);
-  if (order && state.history.length) {
-    $('updatesList').innerHTML = `<ul class="timeline-list">${state.history.map((item, index) => `
-      <li class="${item.primary ? 'is-primary' : ''}">
-        <span class="timeline-dot"></span>
-        <span class="timeline-text">${esc(item.text)}</span>
-        <time>${esc(item.time)}</time>
-      </li>`).join('')}</ul>`;
-    return;
+  const live = state.monitoring && mode !== 'error' && !tracker?.stale;
+  $('refreshOrb').classList.toggle('is-live', live);
+  if (!live) {
+    readRing?.cancel();
+    readRing = null;
   }
-  const placeholder = mode === 'login'
+  const items = order ? state.history : [];
+  renderTimeline(items);
+  $('updatesEmpty').hidden = items.length > 0;
+  $('updatesEmpty').textContent = mode === 'login'
     ? '登录后打开“订单”，这里会记录页面返回的每一条送餐动态。'
     : mode === 'error'
       ? '还没有连上独立浏览器。点击右侧“打开饿了么”即可重新连接。'
       : '下单后，商家接单、骑手取餐、配送和送达的动态会出现在这里。';
-  $('updatesList').innerHTML = `<div class="updates-empty"><span class="empty-dots"><i></i><i></i><i></i></span><span>${esc(placeholder)}</span></div>`;
+}
+
+// renderTimeline keeps existing rows, so only new entries slide in.
+function renderTimeline(items) {
+  const list = $('timeline');
+  const known = new Map([...list.children].map((row) => [row.dataset.key, row]));
+  const fresh = [];
+  items.forEach((item, index) => {
+    const key = `${item.time} ${item.text}`;
+    let row = known.get(key);
+    if (!row) {
+      row = document.createElement('li');
+      row.dataset.key = key;
+      row.innerHTML = `<i class="timeline-dot"></i><span class="timeline-text">${esc(item.text)}</span><time>${esc(item.time)}</time>`;
+      fresh.push(row);
+    }
+    known.delete(key);
+    row.classList.toggle('is-primary', item.primary);
+    if (list.children[index] !== row) list.insertBefore(row, list.children[index] || null);
+  });
+  known.forEach((row) => row.remove());
+  if (!fresh.length || fresh.length === items.length) return;
+  const shift = fresh.reduce((height, row) => height + row.offsetHeight, 0);
+  animate(list, [{transform: `translateY(${-shift}px)`}, {transform: 'none'}], {duration: 520});
+  fresh.forEach((row) => animate(row, [{opacity: 0}, {opacity: 1}], {duration: 640}));
 }
 
 function renderTracker() {
   const tracker = state.tracker;
   const mode = currentMode(tracker);
   const order = tracker?.order || null;
-  const card = $('trackingCard');
-  card.className = `tracking-card mode-${mode}` + (order?.stage >= 5 ? ' is-delivered' : '') + (order?.stage < 0 ? ' is-ended' : '');
-
   let title = '等待你的下一餐';
   let subtitle = '打开饿了么，Agent 可以帮你找店、选餐、加购；下单后这里会持续刷新送餐进度。';
   let badge = '待命中';
   let badgeTone = 'neutral';
-  let emblem = ICONS.bowl;
 
   if (mode === 'order') {
     title = order.raw_status || order.status_label || '配送进行中';
     badge = order.raw_status === order.status_label ? (order.stage >= 5 ? '已完成' : order.stage < 0 ? '已结束' : '进行中') : order.status_label;
     badgeTone = order.stage >= 5 ? 'green' : order.stage < 0 ? 'gray' : order.status_key === 'pending_payment' ? 'amber' : 'orange';
-    emblem = STAGE_ICONS[Math.max(0, Math.min(STAGES.length - 1, order.stage))] || ICONS.bowl;
     if (order.stage >= 5) subtitle = '这一单已送达。好好吃饭，下一顿继续交给我。';
     else if (order.stage < 0) subtitle = '官方页面显示这笔订单已结束；如状态与预期不同，请在官方页面查看详情。';
     else if (order.status_key === 'pending_payment') subtitle = '订单正在等待支付。完成支付后，商家才会开始备餐。';
@@ -531,30 +571,25 @@ function renderTracker() {
     subtitle = tracker.notice || '在弹出的独立浏览器窗口里手动完成登录，然后点击“打开订单”。';
     badge = '需要登录';
     badgeTone = 'amber';
-    emblem = ICONS.shield;
   } else if (mode === 'error') {
     title = '暂时没有连上浏览器';
     subtitle = tracker.notice || '点击右侧“打开饿了么”重新启动独立浏览器窗口。';
     badge = '未连接';
     badgeTone = 'red';
-    emblem = ICONS.eye;
   } else if (tracker) {
     title = tracker.page_kind === 'home' ? '饿了么已打开' : tracker.page_kind === 'other' ? '正在浏览官方页面' : `${tracker.page_label || '页面'}已连接`;
     subtitle = tracker.notice || '当前不在订单页。点开订单后，这里会显示送餐进度。';
     badge = '已连接';
     badgeTone = 'blue';
-    emblem = ICONS.eye;
   }
 
-  $('statusTitle').textContent = title;
-  $('statusSubtitle').textContent = subtitle;
+  setText($('statusTitle'), title);
+  setText($('statusSubtitle'), subtitle);
   const badgeEl = $('statusBadge');
-  badgeEl.textContent = badge;
+  setText(badgeEl, badge);
   badgeEl.dataset.tone = badgeTone;
   $('orderRef').textContent = mode === 'order' && order.order_ref ? order.order_ref : '';
-  $('statusEmblem').innerHTML = emblem;
-  $('statusEmblem').className = `status-emblem emblem-${mode}`;
-  renderStepper(order, mode);
+  renderJourney(order, mode);
   renderMetrics(order, mode);
   renderUpdates(tracker, mode);
   renderControls(tracker, mode);
@@ -577,13 +612,29 @@ function renderControls(tracker, mode) {
   }
   $('pageUrl').textContent = pathText;
   $('pageDot').className = 'page-dot' + (connected ? ' online' : tracker?.page_kind === 'error' ? ' error' : '');
-  document.querySelectorAll('[data-interval]').forEach((chip) => chip.classList.toggle('active', Number(chip.dataset.interval) === state.interval));
-  document.querySelectorAll('[data-alert]').forEach((chip) => chip.classList.toggle('active', Number(chip.dataset.alert) === state.alertDistance));
+  document.querySelectorAll('[data-interval]').forEach((chip) => markChip(chip, Number(chip.dataset.interval) === state.interval));
+  document.querySelectorAll('[data-alert]').forEach((chip) => markChip(chip, Number(chip.dataset.alert) === state.alertDistance));
+  document.querySelectorAll('.segment').forEach(placeThumb);
   const btn = $('monitorBtn');
-  btn.innerHTML = state.monitoring ? `${ICONS.pause}<span>暂停实时追踪</span>` : `${ICONS.play}<span>开启实时追踪</span>`;
+  setHTML(btn, state.monitoring ? `${ICONS.pause}<span>暂停实时追踪</span>` : `${ICONS.play}<span>开启实时追踪</span>`);
   btn.classList.toggle('is-paused', state.monitoring);
+  document.body.classList.toggle('is-live', state.monitoring && !interrupted);
   $('monitorNote').textContent = state.monitorNote;
   document.querySelectorAll('button').forEach((button) => { if (button.dataset.keepDisabled !== 'true' && button.dataset.busy !== 'true') button.disabled = Boolean(state.busy); });
+}
+
+function markChip(chip, active) {
+  chip.classList.toggle('active', active);
+  chip.setAttribute('aria-pressed', String(active));
+}
+
+// placeThumb moves the highlight of a segmented control under its active chip.
+function placeThumb(segment) {
+  const chip = segment.querySelector('.active');
+  if (!chip || !chip.offsetWidth) return;
+  segment.style.setProperty('--thumb-x', `${chip.offsetLeft}px`);
+  segment.style.setProperty('--thumb-w', `${chip.offsetWidth}px`);
+  if (!segment.classList.contains('ready')) requestAnimationFrame(() => segment.classList.add('ready'));
 }
 
 function renderAgent() {
@@ -618,8 +669,7 @@ function renderIsland() {
   const activeStage = mode === 'order' ? order.stage : -1;
   const delivered = mode === 'order' && order.stage >= 5;
   const ended = mode === 'order' && order.stage < 0;
-  const alertLimit = state.alertDistance > 0 ? state.alertDistance : 500;
-  const isNear = mode === 'order' && order.stage >= 3 && order.stage < 5 && order.distance_m > 0 && order.distance_m <= alertLimit;
+  const isNear = mode === 'order' && isNearby(order);
 
   let tone = 'idle';
   if (mode === 'error') tone = 'error';
@@ -635,7 +685,7 @@ function renderIsland() {
       : mode === 'error' ? ICONS.eye : ICONS.bowl;
 
   let title = '等待你的下一餐';
-  let meta = state.monitoring ? '正在盯着官方页面' : '点击打开饿了么';
+  let meta = state.monitoring ? '正在盯着官方页面' : '单击展开，双击回到看板';
   let heroMetric = state.monitoring ? '追踪中' : '待命中';
   let badge = '待命中';
 
@@ -666,7 +716,7 @@ function renderIsland() {
     badge = '需要登录';
   } else if (mode === 'error') {
     title = '浏览器连接中断';
-    meta = '点击展开重连饿了么';
+    meta = '双击回到看板重新连接';
     heroMetric = '未连接';
     badge = '已断开';
   } else if (tracker) {
@@ -676,50 +726,38 @@ function renderIsland() {
     badge = '已连接';
   }
 
-  $('islandStage').dataset.tone = tone;
-  $('islandPod').innerHTML = emblem + (state.monitoring && mode !== 'error' && !delivered && !ended ? '<i class="island-live-dot"></i>' : '');
-  $('islandCardPod').innerHTML = $('islandPod').innerHTML;
-  $('islandTitle').textContent = title;
-  $('islandMeta').textContent = meta;
-  $('islandMetric').textContent = heroMetric;
-  $('islandMetric').dataset.tone = isNear ? 'near' : tone;
+  const stage = $('islandStage');
+  const toneBefore = stage.dataset.tone;
+  stage.dataset.tone = tone;
+  stage.classList.toggle('is-riding', state.monitoring && !tracker?.stale && (activeStage === 2 || activeStage === 4));
+  stage.classList.toggle('has-rider', activeStage >= 2);
+  stage.style.setProperty('--at', String(journeyStage(activeStage >= 0 ? order : null)));
+  if (setHTML($('islandPodIcon'), emblem)) {
+    animate($('islandPodIcon'), [{opacity: 0, transform: 'scale(.4) rotate(-20deg)'}, {opacity: 1, transform: 'none'}], {duration: 520});
+  }
+  const titleBefore = $('islandTitle').renderedText;
+  setText($('islandTitle'), title);
+  setText($('islandMeta'), meta);
+  rollText($('islandMetric'), heroMetric);
+  $('islandMetric').dataset.tone = tone;
+  // A nudge for the moments worth a glance; ordinary readings stay calm.
+  if (titleBefore !== undefined && (titleBefore !== title || (toneBefore !== tone && isNear))) {
+    animate($('islandShell'), [{transform: 'none'}, {transform: 'scale(1.035, 1.05)', offset: .3}, {transform: 'none'}], {duration: 620});
+  }
 
-  $('islandMicroBars').innerHTML = SHORT_STAGES.map((_, idx) => {
-    let cls = '';
-    if (activeStage >= 0) {
-      if (idx < activeStage) cls = 'done';
-      else if (idx === activeStage) cls = delivered ? 'done delivered' : 'active';
-    }
-    return `<span class="${cls}"></span>`;
-  }).join('');
-
-  $('islandCardTitle').textContent = title;
+  setText($('islandCardTitle'), title);
   $('islandCardBadge').textContent = badge;
   $('islandCardBadge').dataset.tone = tone;
   $('islandCardRef').textContent = mode === 'order' && order.order_ref ? order.order_ref : '';
   const contentTime = order && tracker.page_loaded_at ? tracker.page_loaded_at : tracker?.updated_at;
   $('islandCardStamp').textContent = tracker?.stale ? '刷新失败' : contentTime ? formatClock(contentTime) : '';
 
-  let stepHtml = '';
-  SHORT_STAGES.forEach((label, idx) => {
-    let cls = 'future';
-    if (activeStage >= 0) {
-      if (idx < activeStage) cls = 'done';
-      else if (idx === activeStage) cls = delivered ? 'active delivered' : 'active';
-    }
-    stepHtml += `<div class="istep ${cls}"><span class="istep-dot"></span><span class="istep-label">${label}</span></div>`;
-    if (idx < SHORT_STAGES.length - 1) stepHtml += `<div class="istep-line ${activeStage > idx ? 'filled' : ''}"></div>`;
+  document.querySelectorAll('#islandRoute .istep').forEach((step, index) => markStep(step, index, activeStage));
+  const stats = [metricETA(order, mode), metricRider(order, mode), metricThird(order, mode)];
+  [...$('islandStats').children].forEach((el, index) => {
+    el.querySelector('.istat-label').textContent = stats[index].label;
+    rollText(el.querySelector('.istat-val'), stats[index].value);
   });
-  $('islandStepper').innerHTML = stepHtml;
-
-  const mEta = metricETA(order, mode);
-  const mRider = metricRider(order, mode);
-  const mThird = metricThird(order, mode);
-  $('islandStats').innerHTML = [mEta, mRider, mThird].map((item) => `
-    <div class="istat">
-      <span class="istat-label">${esc(item.label)}</span>
-      <strong class="istat-val">${esc(item.value)}</strong>
-    </div>`).join('');
 
   const interrupted = state.monitoring && mode === 'error';
   $('islandTrackBtn').classList.toggle('is-active', state.monitoring && !interrupted);
@@ -731,26 +769,49 @@ function renderIsland() {
 
 function applyWindowMode(mode) {
   const normalized = mode === 'island' || mode === 'island-expanded' ? mode : 'dashboard';
+  const open = normalized === 'island-expanded';
   state.windowMode = normalized;
   document.body.dataset.windowMode = normalized;
+  delete document.body.dataset.leaving;
+  $('islandBody').inert = !open;
+  const toggle = $('islandExpandBtn');
+  toggle.setAttribute('aria-expanded', String(open));
+  toggle.setAttribute('aria-label', open ? '收起灵动岛' : '展开灵动岛');
+  toggle.title = open ? '收起为胶囊' : '展开快捷卡片';
   renderIsland();
 }
 
+let switchCount = 0;
+let requestedMode = '';
+
+// switchWindowMode keeps the native window large enough for the animation: it
+// grows before the island opens and shrinks only after the island has closed.
 async function switchWindowMode(mode) {
-  applyWindowMode(mode);
+  const before = state.windowMode;
+  if (mode === before) return;
+  const current = switchCount += 1;
+  if (mode === 'dashboard' || before === 'dashboard') {
+    document.body.dataset.leaving = before === 'dashboard' ? 'dashboard' : 'island';
+    await wait(150);
+  } else if (mode === 'island') {
+    applyWindowMode(mode);
+    await wait(ISLAND_COLLAPSE_MS);
+  }
+  if (current !== switchCount) return;
+  requestedMode = mode;
   try {
-    if (typeof window.go?.main?.App?.SetWindowMode === 'function' || !native) {
-      const actual = await api.SetWindowMode(mode);
-      if (actual) applyWindowMode(actual);
-    }
+    const bound = !native || typeof window.go?.main?.App?.SetWindowMode === 'function';
+    const actual = bound ? await api.SetWindowMode(mode) : mode;
+    if (current === switchCount) applyWindowMode(actual || mode);
   } catch (error) {
+    delete document.body.dataset.leaving;
     state.monitorNote = '切换窗口形态失败：' + (error?.message || String(error));
     renderAll();
   }
 }
 
 function renderAll() {
-  document.body.dataset.windowMode = state.windowMode;
+  if (state.windowMode) document.body.dataset.windowMode = state.windowMode;
   renderTracker();
   renderAgent();
   renderSavedAddress();
@@ -853,13 +914,16 @@ $('copyBtn').addEventListener('click', copyCommand);
 $('toIslandBtn').addEventListener('click', () => switchWindowMode('island'));
 $('winMinBtn').addEventListener('click', () => api.MinimizeWindow?.());
 $('winCloseBtn').addEventListener('click', () => api.CloseWindow?.());
-$('islandExpandBtn').addEventListener('click', () => switchWindowMode('island-expanded'));
-$('islandCollapseBtn').addEventListener('click', () => switchWindowMode('island'));
+$('islandExpandBtn').addEventListener('click', () => switchWindowMode(state.windowMode === 'island-expanded' ? 'island' : 'island-expanded'));
 $('islandFullBtn').addEventListener('click', () => switchWindowMode('dashboard'));
-$('islandCardFullBtn').addEventListener('click', () => switchWindowMode('dashboard'));
 $('islandExpandFullBtn').addEventListener('click', () => switchWindowMode('dashboard'));
 $('islandCloseBtn').addEventListener('click', () => api.CloseWindow?.());
-$('islandDragCopy').addEventListener('dblclick', () => switchWindowMode('dashboard'));
+$('islandHead').addEventListener('click', (event) => {
+  if (!event.target.closest('button') && state.windowMode === 'island') switchWindowMode('island-expanded');
+});
+$('islandHead').addEventListener('dblclick', (event) => {
+  if (!event.target.closest('button')) switchWindowMode('dashboard');
+});
 $('islandTrackBtn').addEventListener('click', toggleMonitor);
 $('islandOrdersBtn').addEventListener('click', openOrders);
 $('islandAlertBtn').addEventListener('click', async () => {
@@ -925,6 +989,9 @@ if (native) {
     applyMonitoringState(info);
   });
   EventsOn('eleme-window-mode', (mode) => {
+    // Another process may switch the form too; that cancels a switch under way.
+    if (mode !== requestedMode) switchCount += 1;
+    requestedMode = mode;
     applyWindowMode(mode);
   });
   api.GetMCPCommand().then((command) => {
@@ -943,7 +1010,9 @@ if (native) {
   if (typeof window.go?.main?.App?.GetWindowMode === 'function') {
     api.GetWindowMode().then((mode) => {
       applyWindowMode(mode);
-    }).catch(() => {});
+    }).catch(() => applyWindowMode('dashboard'));
+  } else {
+    applyWindowMode('dashboard');
   }
   api.GetSavedAddress().then((address) => {
     state.savedAddress = address || null;
@@ -952,13 +1021,28 @@ if (native) {
 }
 
 if (!native) {
-  state.history = [
-    {text: '骑手正在前往商家', time: formatClock(demoNow()), primary: true},
-    {text: '预计 18:45 送达', time: formatClock(demoNow(8)), primary: false},
-    {text: '距您 1.2km', time: formatClock(demoNow(14)), primary: false},
-  ];
-  state.history.forEach((item) => state.seen.add(item.text));
   state.mcpCommand = await api.GetMCPCommand();
+  applyWindowMode(state.windowMode);
+  applyTracker(state.demoTracker);
+  let step = demoStep;
+  const playing = urlParams.get('demo') === 'play';
+  setInterval(() => {
+    if (!state.monitoring) return;
+    if (playing) step = (step + 1) % DEMO_ORDERS.length;
+    applyTracker({...state.demoTracker, order: DEMO_ORDERS[step], updated_at: demoNow()});
+  }, playing ? 4000 : state.interval * 1000);
 }
+
+const segments = new ResizeObserver((entries) => entries.forEach((entry) => placeThumb(entry.target)));
+document.querySelectorAll('.segment').forEach((segment) => segments.observe(segment));
+
+let promptIndex = 0;
+setInterval(() => {
+  const prompt = $('agentPrompt');
+  if (state.windowMode !== 'dashboard' || document.hidden || prompt.parentElement.matches(':hover')) return;
+  promptIndex = (promptIndex + 1) % AGENT_PROMPTS.length;
+  prompt.renderedText ??= prompt.textContent;
+  setText(prompt, AGENT_PROMPTS[promptIndex]);
+}, 5000);
 
 renderAll();

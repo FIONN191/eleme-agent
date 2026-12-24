@@ -5,7 +5,7 @@
 - **桌面看板 & 悬浮灵动岛（单实例自动拉起）**：
   - **完整看板**：实时显示商家接单、骑手接单、取餐、配送、送达等阶段，以及官方页面实际渲染出的骑手姓名、预计送达时间、距离和页面动态。
   - **桌面悬浮灵动岛**：点击右上角「灵动岛」一键切为**常驻置顶的半透明胶囊**（支持任意拖动、单击展开快捷卡片切换追踪/500m 提醒、双击切回完整看板），记住上次使用的形态，下次点单自动以灵动岛浮现，不挡工作窗口。
-- **Agent 接入**：提供 19 个 MCP 工具，让支持 MCP 的 Agent 可以观察官方 H5 页面、搜索、选规格、加购物车、带到结算页、选择并记住收货地址、呼出或切换灵动岛/完整看板，并持续汇报外卖进度。
+- **Agent 接入**：提供 20 个 MCP 工具，让支持 MCP 的 Agent 可以观察官方 H5 页面、搜索、选规格、加购物车、带到结算页、选择并记住收货地址、设置骑手距离提醒、呼出或切换灵动岛/完整看板，并持续汇报外卖进度。
 - **地址记忆**：Agent 可从官方已保存地址中按用户意图选择「家 / 公司」，也可把选中的地址永久记在本机；之后用默认地址一键重新选择。桌面看板会显示已记住的地址标签。
 - **真人把关**：独立浏览器窗口由用户手动登录；Agent 可以帮你点到结算页，但**不会提交订单、付款、取消、退款、开通会员或打赏**，这些按钮会被程序拦截，需要你在可见浏览器里亲自完成。
 
@@ -155,6 +155,7 @@
 | `eleme_open` | 打开官方首页并自动拉起单实例桌面看板，返回追踪视图 | 导航 |
 | `eleme_open_orders` | 打开官方订单列表，并自动拉起桌面看板开启实时追踪 | 导航 |
 | `eleme_open_dashboard` | 打开本地桌面看板或悬浮灵动岛，或把已有窗口置前（支持 `mode: "island" \| "dashboard"` 与 `auto_track: true`） | 仅本地窗口 |
+| `eleme_set_alert_distance` | 设置并保存骑手距离系统通知阈值，`within_meters: 500` 表示 500 米内（含 500 米） | 仅本地偏好与看板 |
 | `eleme_track_order` | 读取当前订单页/列表并返回结构化进度、指纹 | 只读 |
 | `eleme_get_order_status` | 兼容旧名称，等同 `eleme_track_order` | 只读 |
 | `eleme_open_active_order` | 在订单列表打开第一笔进行中订单详情 | 只读导航 |
@@ -172,7 +173,7 @@
 | `eleme_apply_saved_address` | 重新选择本机记住的默认官方地址 | **会更改配送目的地** |
 | `eleme_forget_saved_address` | 仅清除本机记住的默认地址 | 只改本机偏好，不碰官方地址/当前选择 |
 
-`eleme_wait_until` 的参数：`within_meters`（可选，例如 `1000`）、`max_wait_seconds`（10～3600，默认 600）。返回示例：`{"reason":"within_distance","status_key":"delivering","status":"第三方骑士正在送货","eta":"预计 19:25-19:40","distance":"距你 850m","distance_m":850}`。`reason` 还可能是 `delivered`、`cancelled`、`refunded`、`timeout`（可再次调用）、`no_order`（浏览器离开了订单页）。等待时间要小于 Agent 客户端自己的工具超时；客户端支持 MCP 进度通知时，程序每次读取都会发一次进度，部分客户端会因此重新计时。
+`eleme_wait_until` 的参数：`within_meters`（可选，例如 `1000`）、`max_wait_seconds`（10～3600，默认 600）。返回示例：`{"reason":"within_distance","status_key":"delivering","status":"第三方骑士正在送货","eta":"预计 19:25-19:40","distance":"距你 850m","distance_m":850}`。`reason` 还可能是 `delivered`、`cancelled`、`refunded`、`timeout`（可再次调用）、`no_order`（浏览器离开了订单页）。等待时间要小于 Agent 客户端自己的工具超时；客户端支持 MCP 进度通知时，程序每次读取都会发一次进度，部分客户端会因此重新计时。需要桌面系统通知时，调用 `eleme_set_alert_distance({"within_meters":500})`，并保持桌面看板和实时追踪开启。
 
 `eleme_track_order` 返回示例（合成数据）：
 
@@ -265,9 +266,10 @@ CLI 的 `--track` / `--observe` 输出 `{"ok":true,"data":…}`；失败时退�
 | [`tracker.go`](tracker.go) | 页面种类、状态规则、进展解析、隐私脱敏、指纹 |
 | [`addresses.go`](addresses.go) / [`preferences.go`](preferences.go) | 官方地址页观察与选择、本机默认地址持久化、脱敏与不透明 ID |
 | [`dashboard.go`](dashboard.go) | 单实例桌面看板按需拉起与防抖逻辑 |
-| [`mcp.go`](mcp.go) | MCP stdio 服务与 19 个工具 |
+| [`mcp.go`](mcp.go) | MCP stdio 服务与 20 个工具 |
 | [`app.go`](app.go) / [`main.go`](main.go) | Wails 后端、轮询事件、CLI 入口 |
 | [`frontend/src/main.js`](frontend/src/main.js) / [`app.css`](frontend/src/app.css) | 桌面看板交互与样式；普通浏览器预览时用示例数据 |
+| [`frontend/src/scene.js`](frontend/src/scene.js) / [`motion.js`](frontend/src/motion.js) | 配送路线插画（按订单阶段示意，不是 GPS）与动效工具 |
 | [`tracker_test.go`](tracker_test.go) / [`preferences_test.go`](preferences_test.go) | 状态解析、安全拦截、地址记忆与隐私单元测试 |
 | [`browser_test.go`](browser_test.go) | 真实浏览器回归测试（本地假页面） |
 
@@ -278,7 +280,7 @@ go test ./...
 wails build
 ```
 
-产物位于 `build/bin/eleme-agent.exe`。前端预览 `npm.cmd --prefix frontend run dev` 时没有 Wails 原生绑定，会显示示例订单用于看界面，不代表真实数据。
+产物位于 `build/bin/eleme-agent.exe`。前端预览 `npm.cmd --prefix frontend run dev` 时没有 Wails 原生绑定，会显示示例订单用于看界面，不代表真实数据。在预览地址后加 `?demo=play` 可从下单到送达循环播放一遍动效，`?mode=island&demo=play` 看灵动岛。
 
 版本号采用三段式 `v0.3.1`、`v0.3.2` 这样递增：后续同一开发线上的修订依次增加最后一位，不再使用 `v0.3` 这种省略修订号的展示。发布时同步更新 [`main.go`](main.go) 的 `version`（MCP 版本号取自这里）、[`frontend/src/main.js`](frontend/src/main.js) 的界面标签和 [`wails.json`](wails.json) 的 `info.productVersion`。
 

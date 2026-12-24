@@ -85,6 +85,18 @@ var (
 
 func regexpCompile(s string) *regexp.Regexp { return regexp.MustCompile(`(?i)` + s) }
 
+// isOfficialInteractiveHost keeps automated actions on the known Ele.me web
+// origins. A suffix check would also trust arbitrary subdomains, including a
+// compromised or phishing host below ele.me.
+func isOfficialInteractiveHost(host string) bool {
+	switch strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), ".")) {
+	case "h5.ele.me", "ele.me", "www.ele.me", "m.ele.me":
+		return true
+	default:
+		return false
+	}
+}
+
 // compactText removes all spacing. Labels are often split over several elements
 // ("提交" + "订单"), which would otherwise hide them from the rules above.
 func compactText(s string) string {
@@ -123,7 +135,7 @@ func (b *BrowserManager) checkInteractiveURL(rawURL string) error {
 	}
 	scheme := strings.ToLower(parsed.Scheme)
 	host := strings.ToLower(parsed.Hostname())
-	allowedEleme := scheme == "https" && (host == "ele.me" || strings.HasSuffix(host, ".ele.me")) && !isAuthHost(host) && !isPaymentHost(host)
+	allowedEleme := scheme == "https" && isOfficialInteractiveHost(host) && !isAuthHost(host) && !isPaymentHost(host)
 	allowedHome := false
 	if home, err := url.Parse(b.homeURL); err == nil {
 		allowedHome = strings.EqualFold(parsed.Scheme, home.Scheme) && strings.EqualFold(parsed.Host, home.Host)

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -20,6 +21,7 @@ import (
 	"github.com/chromedp/cdproto/page"
 	"github.com/chromedp/cdproto/target"
 	"github.com/chromedp/chromedp"
+	"github.com/gofrs/flock"
 )
 
 const (
@@ -34,13 +36,47 @@ func (b *BrowserManager) lock(ctx context.Context) error {
 	}
 	select {
 	case b.op <- struct{}{}:
+		if err := b.lockAcrossProcesses(ctx); err != nil {
+			<-b.op
+			return err
+		}
 		return nil
 	case <-ctx.Done():
 		return ctx.Err()
 	}
 }
 
-func (b *BrowserManager) unlock() { <-b.op }
+func (b *BrowserManager) lockPath() string {
+	if strings.TrimSpace(b.portFile) == "" {
+		return filepath.Join(".", "eleme-agent-browser-operation.lock")
+	}
+	return b.portFile + ".lock"
+}
+
+func (b *BrowserManager) lockAcrossProcesses(ctx context.Context) error {
+	path := b.lockPath()
+	if b.processLock == nil || b.processLock.Path() != path {
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			return err
+		}
+		b.processLock = flock.New(path, flock.SetPermissions(0o600))
+	}
+	locked, err := b.processLock.TryLockContext(ctx, 50*time.Millisecond)
+	if err != nil {
+		return err
+	}
+	if !locked {
+		return ctx.Err()
+	}
+	return nil
+}
+
+func (b *BrowserManager) unlock() {
+	if b.processLock != nil && b.processLock.Locked() {
+		_ = b.processLock.Unlock()
+	}
+	<-b.op
+}
 
 // ensure connects to the dedicated browser, starting it when it is not running.
 func (b *BrowserManager) ensure(ctx context.Context) error { return b.attach(ctx, true) }
@@ -188,11 +224,16 @@ func (b *BrowserManager) connect(endpoint string, openTab bool) error {
 		return err
 	}
 	var targetID target.ID
+	sawPage := false
 	// A freshly spawned Chrome can briefly expose about:blank before its
 	// initial navigation commits. Prefer the official tab and wait briefly.
 	for attempt := 0; attempt < 24; attempt++ {
 		for _, info := range targets {
-			if info.Type == "page" && strings.Contains(info.URL, "h5.ele.me") {
+			if info.Type != "page" {
+				continue
+			}
+			sawPage = true
+			if b.managedPageURL(info.URL) {
 				targetID = info.TargetID
 				break
 			}
@@ -203,24 +244,11 @@ func (b *BrowserManager) connect(endpoint string, openTab bool) error {
 		time.Sleep(250 * time.Millisecond)
 		targets, _ = chromedp.Targets(root)
 	}
-	if targetID == "" {
-		for _, info := range targets {
-			if info.Type == "page" && info.URL != "about:blank" {
-				targetID = info.TargetID
-				break
-			}
-		}
-	}
-	if targetID == "" {
-		for _, info := range targets {
-			if info.Type == "page" {
-				targetID = info.TargetID
-				break
-			}
-		}
-	}
 	if targetID == "" && !openTab {
 		releaseConnection(nil, nil, rootCancel, allocCancel)
+		if sawPage {
+			return &ActionError{Code: "untrusted_page", Message: "独立浏览器当前页面不是受信任的饿了么官方页面。请先打开饿了么官方页面后再继续。"}
+		}
 		return errBrowserClosed()
 	}
 	var ctx context.Context
@@ -251,6 +279,20 @@ func (b *BrowserManager) connect(endpoint string, openTab bool) error {
 			WithScreenWidth(mobileWidth).WithScreenHeight(mobileHeight),
 	)
 	return nil
+}
+
+// managedPageURL accepts the configured test origin and the production Ele.me
+// origins. It prevents a stale CDP port from attaching to an unrelated page.
+func (b *BrowserManager) managedPageURL(raw string) bool {
+	parsed, err := url.Parse(raw)
+	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
+		return false
+	}
+	if home, err := url.Parse(b.homeURL); err == nil &&
+		strings.EqualFold(parsed.Scheme, home.Scheme) && strings.EqualFold(parsed.Host, home.Host) {
+		return true
+	}
+	return strings.EqualFold(parsed.Scheme, "https") && isOfficialInteractiveHost(parsed.Hostname())
 }
 
 // releaseConnection drops our CDP connection and nothing else. Cancelling a
@@ -288,7 +330,17 @@ func (b *BrowserManager) disconnect() {
 // Close detaches from the browser. The window and its tabs stay open.
 func (b *BrowserManager) Close() {
 	b.dialogs.interrupt()
-	_ = b.lock(context.Background())
+	if err := b.lock(context.Background()); err != nil {
+		// Shutdown must still release the local connection if the lock file is
+		// unavailable. There is no follow-up operation after Close.
+		b.closed = true
+		b.disconnect()
+		if b.baseCancel != nil {
+			b.baseCancel()
+			b.baseCancel = nil
+		}
+		return
+	}
 	defer b.unlock()
 	b.closed = true
 	b.disconnect()

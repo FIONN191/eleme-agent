@@ -88,6 +88,9 @@ func main() {
 	app := NewApp()
 	var modeOverride string
 	app.startFromMCP, app.startAutoTrack, _, modeOverride = parseDashboardFlags(os.Args[1:])
+	if metres, ok := parseAlertDistanceFlag(os.Args[1:]); ok {
+		_ = app.SetAlertDistance(metres)
+	}
 	if modeOverride != "" {
 		app.windowMode = modeOverride
 	}

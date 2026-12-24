@@ -19,6 +19,7 @@ description: Use when the user asks in Chinese or English to order takeout on El
 | --- | --- | --- |
 | 打开首页 / 订单 | `eleme_open` / `eleme_open_orders` | 返回当前追踪视图；自动拉起单实例桌面看板（`eleme_open_orders` 同时自动开启看板追踪） |
 | 呼出看板 / 灵动岛 | `eleme_open_dashboard` | 打开或置前本地面板；传 `mode:"island"` 切为常驻置顶灵动岛，`mode:"dashboard"` 切完整看板，`auto_track:true` 同时开启实时追踪 |
+| 设置骑手距离提醒 | `eleme_set_alert_distance` | 例如传 `within_meters:500` 设置为 500 米内（含 500 米），保存到本机并同步桌面看板 |
 | 看页面与 refs | `eleme_observe_page` | 每次交互前先观察；refs 只对当前页面有效 |
 | 滚动加载 | `eleme_scroll_page` | 正数向下；滚完重新观察 |
 | 输入文字 | `eleme_type_text` | 只输入搜索词、备注等非敏感文字 |
@@ -83,6 +84,7 @@ description: Use when the user asks in Chinese or English to order takeout on El
    - 「商家正在备餐，页面暂时没显示骑手姓名和预计时间，我继续盯。」
 4. **先分清用户要什么，尽量少占上下文：**
    - 「送到了告诉我」「离我 1 公里时提醒我」：调一次 `eleme_wait_until`（需要距离时传 `within_meters`，如 `1000`），中途不要再轮询。`max_wait_seconds` 要小于你的客户端的工具超时。`reason` 为 `timeout` 时再调一次；`no_order` 时重新打开订单；`within_distance` 后若还要等送达，再调一次且不传 `within_meters`。
+   - 用户要桌面系统通知时，调用 `eleme_set_alert_distance`，例如 `{"within_meters":500}`。说明桌面看板和实时追踪需要保持开启，通知由本机桌面程序发出。
    - 也可以告诉用户：桌面看板开启实时追踪后会自己弹系统通知，完全不需要你等待。
    - 只有用户要听每一步进展时，才用下面的 `eleme_wait_for_update`。
 5. 用户想听每一步进展时，用上一步得到的 `fingerprint` 作为 `previous_fingerprint` 调 `eleme_wait_for_update`，可设 `timeout_seconds` 25～55、`interval_seconds` 3～10。若 `changed:false`，说明这段时间页面没有变化，可简短告知仍在等待并再次长轮询；若 `changed:true`，用新 `tracker.fingerprint` 继续。

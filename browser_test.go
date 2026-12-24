@@ -567,21 +567,27 @@ func TestDashboardShowsLostConnection(t *testing.T) {
 
 	// Switch into the floating Dynamic Island capsule, expand it, and return.
 	emit(&Tracker{PageKind: "order_detail", Order: ParseOrderProgress("第三方骑士正在送货\n距你\n450m\n预计 19:25 送达", ""), UpdatedAt: nowRFC3339(), SavedAddress: saved})
+	// Each switch plays a short transition first, so wait for its end state.
+	settles := func(expression, want string) {
+		t.Helper()
+		got := ""
+		for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); time.Sleep(30 * time.Millisecond) {
+			if got = b.eval(t, expression); got == want {
+				return
+			}
+		}
+		t.Errorf("%s = %q, want %q", expression, got, want)
+	}
 	b.eval(t, "(document.getElementById('toIslandBtn').click(),1)")
-	time.Sleep(150 * time.Millisecond)
-	if got := b.eval(t, "document.body.dataset.windowMode+'|'+window.windowMode+'|'+document.getElementById('islandMetric').textContent"); got != "island|island|450m" {
-		t.Errorf("island capsule = %q, want island|island|450m", got)
-	}
+	settles("document.body.dataset.windowMode+'|'+window.windowMode+'|'+document.getElementById('islandMetric').textContent", "island|island|450m")
 	b.eval(t, "(document.getElementById('islandExpandBtn').click(),1)")
-	time.Sleep(150 * time.Millisecond)
-	if got := b.eval(t, "document.body.dataset.windowMode+'|'+document.getElementById('islandCardTitle').textContent"); got != "island-expanded|第三方骑士正在送货" {
-		t.Errorf("island expanded = %q", got)
-	}
+	settles("document.body.dataset.windowMode+'|'+window.windowMode+'|'+document.getElementById('islandCardTitle').textContent", "island-expanded|island-expanded|第三方骑士正在送货")
+	b.eval(t, "(document.getElementById('islandExpandBtn').click(),1)")
+	settles("document.body.dataset.windowMode+'|'+window.windowMode", "island|island")
+	b.eval(t, "(document.getElementById('islandHead').click(),1)")
+	settles("document.body.dataset.windowMode+'|'+window.windowMode", "island-expanded|island-expanded")
 	b.eval(t, "(document.getElementById('islandExpandFullBtn').click(),1)")
-	time.Sleep(150 * time.Millisecond)
-	if got := b.eval(t, "document.body.dataset.windowMode"); got != "dashboard" {
-		t.Errorf("back to dashboard = %q", got)
-	}
+	settles("document.body.dataset.windowMode+'|'+window.windowMode", "dashboard|dashboard")
 }
 
 func TestObserveClearsStaleRefs(t *testing.T) {

@@ -26,9 +26,9 @@ type orderWatch struct {
 	near   bool // the distance was already reported
 }
 
-// step takes one reading and returns the event it brings, or "". within is the
-// distance in metres to report, 0 for none.
-func (w *orderWatch) step(tracker *Tracker, within int) string {
+// advance takes one reading and mutates the watch state. within is the distance
+// in metres to report, 0 for none.
+func (w *orderWatch) advance(tracker *Tracker, within int) string {
 	order := tracker.Order
 	if order == nil || tracker.Stale {
 		return ""
@@ -49,11 +49,25 @@ func (w *orderWatch) step(tracker *Tracker, within int) string {
 		w.ref = order.OrderRef
 	}
 	// Before pickup the rider may pass by on the way to the restaurant.
-	if within > 0 && !w.near && order.Stage >= 3 && order.DistanceM > 0 && order.DistanceM < within {
+	if within > 0 && !w.near && order.Stage >= 3 && order.DistanceM > 0 && order.DistanceM <= within {
 		w.near = true
 		return eventNear
 	}
 	return ""
+}
+
+// step takes one reading and returns the event it brings, or "". It commits
+// the state immediately for callers that do not have an external side effect.
+func (w *orderWatch) step(tracker *Tracker, within int) string {
+	return w.advance(tracker, within)
+}
+
+// preview computes an event without committing it. The caller can commit the
+// returned state after a notification or another external side effect succeeds.
+func (w *orderWatch) preview(tracker *Tracker, within int) (string, orderWatch) {
+	next := *w
+	event := next.advance(tracker, within)
+	return event, next
 }
 
 // alertText is the system notification for an event.
@@ -68,9 +82,9 @@ func alertText(event string, order *OrderProgress) (title, body string) {
 	}
 }
 
-// WaitForOrder watches the order page until the rider is closer than within
-// metres (0 to skip that), the order is over, or limit has passed. progress is
-// called after every reading.
+// WaitForOrder watches the order page until the rider is at or within the
+// requested distance (0 to skip that), the order is over, or the limit has
+// passed. progress is called after every reading.
 func (b *BrowserManager) WaitForOrder(ctx context.Context, within int, limit, every time.Duration, progress func()) (string, *Tracker, error) {
 	var (
 		watch    orderWatch

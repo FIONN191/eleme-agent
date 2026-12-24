@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -17,6 +18,7 @@ const (
 	dashboardFlagFocus     = "--focus"
 	dashboardFlagIsland    = "--island"
 	dashboardFlagDashboard = "--dashboard"
+	dashboardFlagAlert     = "--alert-distance="
 	dashboardUniqueID      = "com.eleme-agent.dashboard.v1"
 	dashboardDisabledEnv   = "ELEME_AGENT_NO_DASHBOARD"
 
@@ -44,6 +46,19 @@ func parseDashboardFlags(args []string) (fromMCP, autoTrack, focus bool, modeOve
 		modeOverride = windowModeDashboard
 	}
 	return fromMCP, autoTrack, focus, modeOverride
+}
+
+func parseAlertDistanceFlag(args []string) (int, bool) {
+	for _, arg := range args {
+		if !strings.HasPrefix(arg, dashboardFlagAlert) {
+			continue
+		}
+		metres, err := strconv.Atoi(strings.TrimSpace(strings.TrimPrefix(arg, dashboardFlagAlert)))
+		if err == nil && metres >= 0 && metres <= 5000 {
+			return metres, true
+		}
+	}
+	return 0, false
 }
 
 // dashboardLauncher spawns the desktop dashboard on demand when an MCP agent
@@ -147,6 +162,17 @@ func (d *dashboardLauncher) EnsureOnce(autoTrack bool) bool {
 // Show explicitly opens the desktop dashboard or brings the existing window to
 // the foreground, optionally switching between "island" and "dashboard" mode.
 func (d *dashboardLauncher) Show(autoTrack bool, mode string) error {
+	return d.show(autoTrack, mode, nil)
+}
+
+func (d *dashboardLauncher) ShowWithAlert(autoTrack bool, mode string, metres int) error {
+	if metres < 0 || metres > 5000 {
+		return &ActionError{Code: "invalid_alert_distance", Message: "提醒距离应在 0 到 5000 米之间。"}
+	}
+	return d.show(autoTrack, mode, &metres)
+}
+
+func (d *dashboardLauncher) show(autoTrack bool, mode string, alertDistance *int) error {
 	if d == nil {
 		return errors.New("桌面看板启动器未初始化")
 	}
@@ -173,6 +199,9 @@ func (d *dashboardLauncher) Show(autoTrack bool, mode string) error {
 		args = append(args, dashboardFlagIsland)
 	} else if mode == windowModeDashboard {
 		args = append(args, dashboardFlagDashboard)
+	}
+	if alertDistance != nil {
+		args = append(args, dashboardFlagAlert+strconv.Itoa(*alertDistance))
 	}
 	return start(args)
 }
