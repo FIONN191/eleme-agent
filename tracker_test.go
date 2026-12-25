@@ -25,6 +25,8 @@ func TestStatusRules(t *testing.T) {
 		{"订单已送达", "delivered", 5},
 		{"订单已完成", "delivered", 5},
 		{"已完成", "delivered", 5},
+		{"已完结", "delivered", 5},
+		{"已取出", "delivered", 5},
 		{"骑手已完成取餐", "picked_up", 3},
 		{"待支付", "pending_payment", 0},
 		{"订单已取消", "cancelled", -1},
@@ -45,7 +47,7 @@ func TestStatusRules(t *testing.T) {
 			t.Errorf("%q => %s/%d, want %s/%d", tc.text, rule.key, rule.stage, tc.key, tc.stage)
 		}
 	}
-	for _, text := range []string{"", "浏览菜单", "正在加载", "预计18:30送达"} {
+	for _, text := range []string{"", "浏览菜单", "正在加载", "预计18:30送达", "骑手已取出餐品"} {
 		if rule, ok := classifyStatus(text); ok {
 			t.Errorf("%q must not be a status, got %+v", text, rule)
 		}

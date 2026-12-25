@@ -137,7 +137,10 @@ func classifyStatus(candidate string) (statusRule, bool) {
 	}
 	// The site uses both words, also as "第三方骑士" for couriers of other platforms.
 	candidate = strings.ReplaceAll(candidate, "骑士", "骑手")
-	if candidate == "已完成" || candidate == "订单已送达" {
+	// Whole labels only: "已取出" is an order the user has collected, for example
+	// from a locker, while "骑手已取出…" would not be the end of an order.
+	switch candidate {
+	case "已完成", "已完结", "已取出", "订单已送达":
 		return statusRules[0], true
 	}
 	for _, rule := range statusRules {
