@@ -1,5 +1,35 @@
 # 饿了么 Agent v0.4.0
 
+> ## Mac 适配版说明
+>
+> 本仓库是 [Miruko2/eleme-agent](https://github.com/Miruko2/eleme-agent) v0.4.0 的非官方 Mac 适配版，功能与设计均来自原作者 Miruko。Windows 用户请直接使用[原项目](https://github.com/Miruko2/eleme-agent/releases)。
+>
+> **与原版的区别**
+>
+> - 修复 Mac 上灵动岛外围的白色矩形，现在是透明背景
+> - 识别「已取出」「已完结」两种订单状态，按已结束的订单处理
+> - 新增 `build-mac.sh`，不需要 Wails CLI 就能编译出 `.app`
+>
+> **编译与使用**：先安装 Go 1.26、Node.js、Xcode 命令行工具和 Chrome，然后运行：
+>
+> ```bash
+> git clone https://github.com/FIONN191/eleme-agent.git
+> cd eleme-agent
+> ./build-mac.sh
+> ```
+>
+> 产物是 `build/bin/ElemeAgent.app`，双击即可打开。接入 Claude Code（在仓库目录下运行）：
+>
+> ```bash
+> claude mcp add --scope user eleme-agent -- "$PWD/build/bin/ElemeAgent.app/Contents/MacOS/eleme-agent" --mcp
+> ```
+>
+> **数据位置**：下文的 `%APPDATA%\ElemeAgent\` 在 Mac 上对应 `~/Library/Application Support/ElemeAgent/`。
+>
+> **测试情况**：仅在 Apple 芯片的 Mac 上编译和运行过；Mac 系统通知和完整点单流程尚未验证。
+>
+> 沿用原项目的 [PolyForm Noncommercial 1.0.0](LICENSE) 协议，禁止商业用途。以下为原项目 README。
+
 一个运行在 Windows 本机的「点外卖助手 + 实时送餐看板 + 桌面悬浮灵动岛」：
 
 - **桌面看板 & 悬浮灵动岛（单实例自动拉起）**：
